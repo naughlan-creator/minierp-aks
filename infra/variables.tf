@@ -44,3 +44,9 @@ variable "zones" {
   default     = ["2", "3"]
   description = "Availability zones for the node pool. Check with: az vm list-skus --location <region> --size <vm size> --zone"
 }
+
+variable "github_repo" {
+  type        = string
+  default     = "naughlan-creator/minierp-aks"
+  description = "GitHub repo (owner/name) allowed to sign in via OIDC"
+}

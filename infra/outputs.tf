@@ -5,3 +5,7 @@ output "key_vault_name" { value = azurerm_key_vault.main.name }
 output "key_vault_uri" { value = azurerm_key_vault.main.vault_uri }
 output "backup_storage_account" { value = azurerm_storage_account.backups.name }
 output "oidc_issuer_url" { value = azurerm_kubernetes_cluster.main.oidc_issuer_url }
+output "acr_name"           { value = azurerm_container_registry.main.name }
+output "github_client_id"   { value = azurerm_user_assigned_identity.github.client_id }
+output "azure_tenant_id"    { value = data.azurerm_client_config.current.tenant_id }
+output "azure_subscription" { value = data.azurerm_subscription.current.subscription_id }

@@ -1,0 +1,62 @@
+name: app
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app.yml']
+  pull_request:
+    paths: ['app/**', '.github/workflows/app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: minierp
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write          # lets the job request a GitHub OIDC token
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        working-directory: app
+        run: dotnet build MiniErp.slnx -c Release
+
+      - name: Build image
+        working-directory: app
+        run: docker build -t $IMAGE:${{ github.sha }} .
+
+      - name: Scan image
+        uses: aquasecurity/trivy-action@<full-commit-sha>   # vX.Y.Z
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Azure login (OIDC)
+        if: github.event_name != 'pull_request'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Push to ACR
+        if: github.event_name != 'pull_request'
+        run: |
+          az acr login --name ${{ vars.ACR_NAME }}
+          REF=${{ vars.ACR_NAME }}.azurecr.io/$IMAGE:${{ github.sha }}
+          docker tag $IMAGE:${{ github.sha }} $REF
+          docker push $REF
+          echo "Pushed $REF" >> $GITHUB_STEP_SUMMARY
