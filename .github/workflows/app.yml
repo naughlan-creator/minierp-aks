@@ -37,7 +37,7 @@ jobs:
         run: docker build -t $IMAGE:${{ github.sha }} .
 
       - name: Scan image
-        uses: aquasecurity/trivy-action@<full-commit-sha>   # vX.Y.Z
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25   # vX.Y.Z
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.sha }}
           severity: CRITICAL,HIGH
