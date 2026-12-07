@@ -1,0 +1,25 @@
+{
+  "tenant": "local",
+  "checkedUtc": "2026-12-03T15:11:37.7565813Z",
+  "ok": true,
+  "fingerprint": "1db06f41d18b874ed4ade6e7e0e7bbb7aeba0005e0f9c99f97754d43ea76f5b3",
+  "counts": {
+    "stockItems": 22,
+    "salesOrders": 204,
+    "salesOrderLines": 514,
+    "invoices": 106,
+    "periodEndRunsCompleted": 2
+  },
+  "ordersByStatus": {
+    "Cancelled": 11,
+    "Invoiced": 106,
+    "Open": 87
+  },
+  "invariantViolations": [],
+  "documents": {
+    "expected": 108,
+    "missing": [],
+    "hashMismatch": [],
+    "orphans": []
+  }
+}

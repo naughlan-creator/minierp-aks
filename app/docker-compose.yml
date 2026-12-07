@@ -1,0 +1,57 @@
+x-app-env: &app-env
+  Tenant__Id: local
+  ConnectionStrings__Erp: "Server=sql,1433;Database=MiniErp;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
+  Documents__Root: /data/documents
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      retries: 10
+      start_period: 20s
+  
+  migrate:
+    build: .
+    image: minierp:local
+    command: ["migrate"]
+    environment: *app-env
+    depends_on:
+      sql:
+        condition: service_healthy
+
+  api:
+    build: .
+    image: minierp:local
+    environment: *app-env
+    ports:
+      - "8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - documents:/data/documents
+
+  period-end:
+    image: minierp:local
+    command: ["period-end"]
+    environment: *app-env
+    volumes:
+      - documents:/data/documents
+    profiles: ["jobs"]
+    depends_on:
+      sql:
+        condition: service_healthy
+
+volumes:
+  sqldata:
+  documents:
