@@ -27,3 +27,13 @@ Symptom: 400 on cluster create; every other resource succeeded. Checked: az vm l
 Cause: per-family regional vCPU quotas; new subscriptions start low. Sizing must include surge nodes (max_surge), not just the node count. 
 Fix: quota request to 10 vCPUs. 
 In production: check quota as part of landing-zone or subscription vending, alert on quota usage, and include upgrade surge in capacity planning.
+
+Issue 6:
+Symptom: The resource with name '...' ... could not be found on az acr login
+Cause: Stale ACR_NAME
+Fix: Update the variable : "gh variable set ACR_NAME --body (terraform output -raw acr_name)"
+
+Issue 7:
+Symptom: pipeline failed with error "unauthorized / authentication required on docker push"
+Cause: The AcrPush role assignment hasn't propagated yet (it's minutes old)
+Fix: Wait 2 to 5 minutes, then run gh workflow run app again
