@@ -9,3 +9,4 @@ output "acr_name"           { value = azurerm_container_registry.main.name }
 output "github_client_id"   { value = azurerm_user_assigned_identity.github.client_id }
 output "azure_tenant_id"    { value = data.azurerm_client_config.current.tenant_id }
 output "azure_subscription" { value = data.azurerm_subscription.current.subscription_id }
+output "tenant_a_client_id" { value = azurerm_user_assigned_identity.tenant_a.client_id }
