@@ -1,0 +1,45 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: period-end
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: period-end
+spec:
+  schedule: {{ .Values.periodEnd.schedule | quote }}
+  timeZone: {{ .Values.periodEnd.timeZone | quote }}
+  concurrencyPolicy: Forbid       # Kubernetes-level guard; sp_getapplock is the app-level guard
+  startingDeadlineSeconds: 3600   # if the scheduled time was missed (cluster stopped), still run within the hour
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- include "minierp.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: period-end
+        spec:
+          restartPolicy: Never
+          serviceAccountName: minierp
+          terminationGracePeriodSeconds: 60   # time for your SIGTERM handler to mark the run Failed cleanly
+          containers:
+            - name: period-end
+              image: {{ include "minierp.image" . }}
+              args: ["period-end"]
+              env:
+                {{- include "minierp.appEnv" . | nindent 16 }}
+              securityContext:
+                {{- include "minierp.containerSecurity" . | nindent 16 }}
+              volumeMounts:
+                - name: documents
+                  mountPath: /data/documents
+                - name: kv
+                  mountPath: /mnt/secrets
+                  readOnly: true
+          volumes:
+            - name: documents
+              persistentVolumeClaim:
+                claimName: documents
+            {{- include "minierp.kvVolume" . | nindent 12 }}

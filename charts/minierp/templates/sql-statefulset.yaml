@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sql
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sql
+spec:
+  serviceName: sql
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "minierp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: sql
+  template:
+    metadata:
+      labels:
+        {{- include "minierp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: sql
+        minierp/tenant: {{ .Values.tenant }}
+    spec:
+      serviceAccountName: minierp
+      terminationGracePeriodSeconds: 60      # time for SQL to checkpoint and shut down cleanly
+      securityContext:
+        runAsUser: 10001                     # the mssql user inside the image
+        runAsGroup: 10001
+        fsGroup: 10001                       # make the new disk writable by that group
+        fsGroupChangePolicy: OnRootMismatch  # only chown when needed (fast restarts)
+      containers:
+        - name: mssql
+          image: {{ .Values.sql.image }}
+          ports:
+            - name: tds
+              containerPort: 1433
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: MSSQL_PID
+              value: Developer
+            - name: MSSQL_MEMORY_LIMIT_MB
+              value: {{ .Values.sql.memoryLimitMb | quote }}
+            - name: MSSQL_SA_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minierp-sql
+                  key: MSSQL_SA_PASSWORD
+            - name: SQLCMDPASSWORD           # lets sqlcmd (probes, kubectl exec) sign in without -P
+              valueFrom:
+                secretKeyRef:
+                  name: minierp-sql
+                  key: MSSQL_SA_PASSWORD
+          resources:
+            {{- toYaml .Values.sql.resources | nindent 12 }}
+          startupProbe:                      # generous: first start and crash recovery can be slow
+            tcpSocket:
+              port: tds
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:                     # cheap: is the process listening at all?
+            tcpSocket:
+              port: tds
+            periodSeconds: 20
+            failureThreshold: 3
+          readinessProbe:                    # real: can it answer a query?
+            exec:
+              command: ["/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-C", "-l", "3", "-b", "-Q", "SELECT 1"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /var/opt/mssql
+            - name: kv
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: kv
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: minierp-kv
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.sql.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.sql.dataSize }}

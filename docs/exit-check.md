@@ -1,0 +1,2 @@
+## 1:
+First comparison showed `periodEndRunsCompleted: 0 -> 1`: the baseline was taken before the period-end run. Verify correctly flagged a legitimate change. Re-baselined after the last intended write, then repeated both pod deletions: both MATCH.

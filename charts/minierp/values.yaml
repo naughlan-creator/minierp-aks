@@ -1,0 +1,43 @@
+tenant: ""
+
+workloadIdentity:
+  clientId: ""            # set at install time from Terraform output
+
+keyVault:
+  name: ""                # set at install time from Terraform output
+  tenantId: ""            # Entra tenant ID, set at install time
+  saPasswordSecret: ""    # e.g. tenant-a-mssql-sa-password
+
+sql:
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  storageClass: managed-premium-retain
+  dataSize: 16Gi
+  memoryLimitMb: 2304     # SQL's own cap: about 75% of the container limit
+  resources:
+    requests:
+      cpu: 250m
+      memory: 3Gi
+    limits:
+      memory: 3Gi
+
+image:
+  repository: ""          # <acr>.azurecr.io/minierp, set at install time
+  tag: ""                 # the git SHA that CI pushed, set at install time
+  pullPolicy: IfNotPresent
+
+api:
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+documents:
+  storageClass: files-retain
+  size: 10Gi
+
+periodEnd:
+  schedule: "30 2 * * *"
+  timeZone: Europe/London

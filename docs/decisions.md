@@ -1,0 +1,156 @@
+# Decision log
+
+Lightweight architecture decision records (ADRs). Each entry says what was chosen, why it made sense given the constraints at the time, what it costs, and when to revisit it. Incidents that led to a decision are linked to [breakage-log.md](breakage-log.md).
+
+| # | Decision | Status |
+|---|---|---|
+| 001 | App connects to SQL as `sa` (temporary) | Accepted, to be superseded in onboarding step |
+| 002 | .NET 10 LTS with EF Core pinned to 10.0.x | Accepted |
+| 003 | SQL Server in-cluster (StatefulSet) rather than Azure SQL MI | Accepted (deliberate for this project) |
+| 004 | Terraform (azurerm) over Bicep | Accepted |
+| 005 | Region uksouth, Standard_D2s_v5, zones 2 and 3 | Accepted |
+| 006 | CI signs in to Azure with OIDC federation, subject pinned to immutable IDs | Accepted |
+| 007 | Third-party GitHub Actions pinned to a commit SHA | Accepted |
+| 008 | SQL `sa` password generated outside Terraform | Accepted |
+| 009 | Key Vault CSI driver with sync to a Kubernetes Secret | Accepted |
+| 010 | SQL disk storage class: Premium_LRS, Retain, WaitForFirstConsumer | Accepted (LRS revisited after drill #2) |
+| 011 | Documents on Azure Files (RWX) with uid/gid mount options | Accepted |
+| 012 | Migrations as a Helm hook (post-install, pre-upgrade), without `--wait` | Accepted |
+| 013 | Infrastructure-derived values passed at deploy time, not committed | Accepted |
+
+---
+
+## 001: App connects to SQL as `sa` (temporary)
+
+- **Date:** 2026-12-08
+- **Status:** Accepted. Will be superseded by a least-privilege login (later).
+- **Context:** Getting the first tenant running on AKS end to end. A separate SQL login per
+  tenant needs an onboarding step that doesn't exist yet.
+- **Decision:** The API, migrate Job and period-end CronJob use the `sa` password from Key Vault.
+- **Consequences:** A compromised app pod would have sysadmin on the tenant's SQL instance
+  (could drop databases, create logins, run `xp_cmdshell` if enabled). Blast radius is one tenant,
+  because each tenant has its own SQL instance.
+- **Alternatives considered:** Create the app login now with a manual sqlcmd step. Rejected because
+  a manual step isn't repeatable. It belongs in the onboarding script.
+- **Revisit:** onboarding. Create a per-tenant `app` login (db_datareader + db_datawriter)
+  and a `migrator` login (DDL). `sa` is used only by the onboarding script.
+
+## 002: .NET 10 LTS with EF Core pinned to 10.0.x
+
+- **Date:** 2026-12-03
+- **Status:** Accepted
+- **Context:** ERP customers upgrade slowly and value long support windows. When no version was given, the package manager installed EF Core 11, which only targets .NET 11 (see [breakage-log Issue 1](breakage-log.md#issue-1-ef-core-package-incompatible-with-the-target-framework-nu1202)).
+- **Decision:** Target `net10.0` (LTS, supported until Nov 2028). Pin EF Core and the `dotnet-ef` tool to 10.0.15.
+- **Consequences:** No .NET 11 features. Version bumps are deliberate changes, not drift.
+- **Alternatives considered:** .NET 11 (STS, shorter support). Rejected for an ERP-shaped workload.
+- **Revisit:** Move package versions into `Directory.Packages.props` when a second project (tests) is added.
+
+## 003: SQL Server in-cluster (StatefulSet) rather than Azure SQL MI
+
+- **Date:** 2026-12-03
+- **Status:** Accepted (deliberate for this project)
+- **Context:** The point of the project is to show how a stateful, legacy-shaped workload runs on Kubernetes: disks, zones, backups, restores and crash recovery.
+- **Decision:** Run SQL Server 2022 (Linux container) as a single-replica StatefulSet per tenant, on Azure Disk.
+- **Consequences:** I own backups, patching (image updates), HA and restore drills. A single replica means downtime during pod moves; the drills measure how long.
+- **Alternatives considered:** Azure SQL Managed Instance: the right production choice for most ERP hosting (built-in HA, point-in-time backups, patching, near-full SQL Server compatibility), but it hides the problems this project sets out to show. Azure SQL Database: compatibility gaps for legacy ERP features (cross-database queries, SQL Agent).
+- **Revisit:** The write-up explains when I'd choose MI in production.
+
+## 004: Terraform (azurerm) over Bicep
+
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Context:** Infrastructure must be reproducible, so it can be destroyed between sessions and rebuilt.
+- **Decision:** Terraform with azurerm `~> 4.0`. Remote state lives in a separately bootstrapped storage account (`rg-minierp-tfstate`), uses Entra ID auth (`use_azuread_auth`, no storage keys) and has state locking.
+- **Consequences:** The state storage is created by hand once and outlives `terraform destroy` on purpose. Terraform skills carry over to non-Azure platform roles.
+- **Alternatives considered:** Bicep: first-party and needs no state file, but Azure-only.
+- **Revisit:** If the target organisation is all-Azure and standardised on Bicep.
+
+## 005: Region uksouth, Standard_D2s_v5, zones 2 and 3
+
+- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Context:** Three platform constraints turned up only at `terraform apply`. Zone 1 isn't offered for D2s_v5 in uksouth (see [breakage-log Issue 7](breakage-log.md#issue-7-aks-create-failed-zone-not-supported)). The DSv5 family quota was 0 (see [breakage-log Issue 5](breakage-log.md#issue-5-aks-create-failed-vcpu-quota)). D2s_v4, which had quota, is `NotAvailableForSubscription` in uksouth.
+- **Decision:** uksouth, 2 × Standard_D2s_v5 nodes in zones 2 and 3 (`var.zones`), after a DSv5 quota increase.
+- **Consequences:** Nodes are spread across 2 zones, which is enough for the zone-locked disk drill. Total regional quota (10 vCPUs) leaves little headroom beyond nodes + upgrade surge.
+- **Alternatives considered:** southafricanorth (data-residency story for SA customers, about 20% more expensive, availability of services to be checked). D2s_v4 (blocked for the subscription). Dropping zones (would break drill #2).
+- **Revisit:** Raise Total Regional vCPUs before adding another node pool. Lesson: check availability for the subscription, family quota and zone support together before choosing a VM size.
+
+## 006: CI signs in to Azure with OIDC federation, subject pinned to immutable IDs
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** GitHub Actions must push images to ACR. Stored service principal secrets leak, expire and need rotating.
+- **Decision:** A user-assigned managed identity with a federated credential trusting GitHub's OIDC issuer for `repo:<owner>@<ownerId>/<repo>@<repoId>:ref:refs/heads/main`. Its only role is AcrPush on the registry. The client, tenant and subscription IDs are stored as GitHub *variables*, not secrets.
+- **Consequences:** No secret exists anywhere. PRs, forks and other branches can't sign in. Pinning the immutable owner and repo IDs means a re-created repo with the same name can't inherit trust. The subject format caused a failed login first (see [breakage-log Issue 9](breakage-log.md#issue-9-ci-azure-login-failed-oidc-subject-mismatch)).
+- **Alternatives considered:** A service principal with a client secret in GitHub secrets. Rejected: long-lived credential.
+- **Revisit:** Deploying from CI gets its own namespace-scoped identity. The push identity stays push-only.
+
+## 007: Third-party GitHub Actions pinned to a commit SHA
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** Action tags can be moved to point at different code. Compromised third-party actions have been used to dump CI secrets.
+- **Decision:** Third-party actions (`aquasecurity/trivy-action`) are pinned to a full commit SHA, with the version in a comment. First-party `actions/*` and `azure/*` are pinned to a major version.
+- **Consequences:** Updates are manual (or via Dependabot). A placeholder SHA caused a workflow startup failure once (see [breakage-log Issue 8](breakage-log.md#issue-8-workflow-failed-at-startup-invalid-action-ref)).
+- **Alternatives considered:** Pinning everything to a SHA (strictest, more maintenance). Pinning to tags only (convenient, exposes CI to moved tags).
+- **Revisit:** Enable Dependabot for `github-actions`. Bump the first-party actions to their Node 24 majors.
+
+## 008: SQL `sa` password generated outside Terraform
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** A `random_password` + `azurerm_key_vault_secret` in Terraform would store the plaintext password in the state file.
+- **Decision:** Generate the password in PowerShell with a cryptographic RNG (32 characters: letters, digits and `-_` only) and write it straight to Key Vault with `az keyvault secret set`. Terraform only grants access to it.
+- **Consequences:** The password never appears in state, Git or Helm values. Characters like `!^%` are avoided because `az` on Windows is a `.cmd` file and cmd would change them. A `terraform destroy` deletes the vault, so the secret is recreated on rebuild.
+- **Alternatives considered:** Terraform-generated password (simpler, but the secret ends up in state). Terraform ephemeral resources / write-only attributes (newer feature, worth evaluating).
+- **Revisit:** Becomes a step in the tenant onboarding script.
+
+## 009: Key Vault CSI driver with sync to a Kubernetes Secret
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** Pods need the SQL password. No plain Kubernetes Secret may be committed anywhere.
+- **Decision:** Each tenant has a user-assigned identity federated to `system:serviceaccount:<tenant>:minierp`, with Key Vault Secrets User on **one secret**, not the whole vault. A SecretProviderClass mounts it and syncs it into a Kubernetes Secret, because SQL Server reads `MSSQL_SA_PASSWORD` from an env var. Every pod that uses the synced Secret also mounts the CSI volume, so the Secret exists no matter which pod starts first.
+- **Consequences:** The synced Secret is stored in etcd (encrypted at rest by AKS). Rotation in Key Vault reaches the Secret, but env vars only change when pods restart.
+- **Alternatives considered:** Read the password from the mounted file only (keeps it out of etcd, but SQL Server needs the env var). A plain Kubernetes Secret created by hand (not reproducible, not auditable).
+- **Revisit:** Production: KMS etcd encryption with a customer-managed key, and restart pods on rotation (e.g. Reloader).
+
+## 010: SQL disk storage class: Premium_LRS, Retain, WaitForFirstConsumer
+
+- **Date:** 2026-12-08
+- **Status:** Accepted (LRS revisited after drill #2)
+- **Context:** The built-in storage classes use `reclaimPolicy: Delete`, so deleting a PVC or namespace would delete the tenant's database disk.
+- **Decision:** Custom class `managed-premium-retain`: Premium SSD, `Retain`, `WaitForFirstConsumer` (the disk is created in the zone where the pod is scheduled), volume expansion allowed. Defined in `platform/`, not the tenant chart, because StorageClasses are cluster-wide.
+- **Consequences:** Released disks must be cleaned up by hand (orphaned disks cost money; check at teardown). LRS disks are locked to one zone, so SQL can't move to a node in another zone. This is expected and is tested in drill #2.
+- **Alternatives considered:** Premium_ZRS: survives a zone loss and lets the pod move zones, at higher cost and write latency. This is the likely fix after drill #2.
+- **Revisit:** After drill #2. Record the measured result and whether to switch to ZRS.
+
+## 011: Documents on Azure Files (RWX) with uid/gid mount options
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** The legacy-shaped app writes invoice files to disk, and several API replicas plus the period-end job need the same folder.
+- **Decision:** Azure Files (SMB, Standard_ZRS) through a custom `files-retain` class with `Retain`. The PVC also has `helm.sh/resource-policy: keep`. Ownership is set with mount options `uid=1654,gid=1654,dir_mode=0770,file_mode=0660`, because SMB ignores the pod's `fsGroup`.
+- **Consequences:** Mount options are copied into the PV when it's created, so changing the class later doesn't fix existing PVs. SMB semantics (rename, locking, latency) differ from a local disk, so the temp-file-then-rename write must be tested on it. `Retain` and `keep` protect against two different mistakes (PVC deletion vs `helm uninstall`).
+- **Alternatives considered:** Azure Files NFS (POSIX semantics, but needs Premium and private networking). Blob storage via the SDK (the cloud-native answer, but needs app changes, which goes against the legacy-shaped premise).
+- **Revisit:** If SMB rename or latency causes problems in the drills.
+
+## 012: Migrations as a Helm hook (post-install, pre-upgrade), without `--wait`
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** With 2+ API replicas, migrating at app startup would make the replicas race each other. The schema must be applied once per release, in a known order.
+- **Decision:** The same image runs in `migrate` mode as a Job with the hooks `post-install` (SQL doesn't exist before first install) and `pre-upgrade` (new schema before new pods). `before-hook-creation` keeps the last run's logs. `backoffLimit: 6` covers SQL still starting on first install. Releases are deployed **without `--wait`**.
+- **Consequences:** `--wait` would deadlock first install: it waits for the Deployment to become ready, readiness needs the schema, and the `post-install` hook only runs after the wait. Old pods run against the new schema during a rollout, so migrations must be backward-compatible (expand, then contract).
+- **Alternatives considered:** Migrate at app startup (races, and a failed migration crash-loops every replica). A manual migrate step (not repeatable).
+- **Revisit:** Add a `COPY_ONLY` backup hook before the migration, and rehearse a migration that fails halfway.
+
+## 013: Infrastructure-derived values passed at deploy time, not committed
+
+- **Date:** 2026-12-08
+- **Status:** Accepted
+- **Context:** Resource names include a random suffix that changes on every destroy/apply. A registry name copied into a GitHub variable went stale after a rebuild and broke the pipeline (see [breakage-log Issue 6](breakage-log.md#issue-6-ci-push-failed-after-a-rebuild-stale-acr_name)).
+- **Decision:** Tenant values files hold only stable values (tenant name, secret name). Infrastructure values (client ID, Key Vault name, ACR, image tag) are read from `terraform output` and passed with `--set` at deploy time.
+- **Consequences:** Rebuilds can't leave committed values stale. The deploy command is long, so it will be wrapped in a script / pipeline job.
+- **Alternatives considered:** Commit the values per environment (goes stale). Fix the random suffix (stable names, but less safe if a name collides globally).
+- **Revisit:** When the deploy moves into CI, read the values from Terraform outputs in the pipeline instead of from GitHub variables set by hand.

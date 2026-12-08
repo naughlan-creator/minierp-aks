@@ -1,0 +1,73 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "minierp.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0       # never drop below the desired count during a rollout
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "minierp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+        minierp/tenant: {{ .Values.tenant }}
+    spec:
+      serviceAccountName: minierp
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:      # put the replicas in different zones when possible
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "minierp.selectorLabels" . | nindent 14 }}
+              app.kubernetes.io/component: api
+      containers:
+        - name: api
+          image: {{ include "minierp.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["web"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            {{- include "minierp.appEnv" . | nindent 12 }}
+          securityContext:
+            {{- include "minierp.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          livenessProbe:              # process only: never restart the app because SQL is down
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:             # dependencies: DB reachable + schema current + share writable
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 6
+            failureThreshold: 3
+          volumeMounts:
+            - name: documents
+              mountPath: /data/documents
+            - name: kv
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: documents
+          persistentVolumeClaim:
+            claimName: documents
+        {{- include "minierp.kvVolume" . | nindent 8 }}
