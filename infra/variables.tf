@@ -50,3 +50,15 @@ variable "github_repo" {
   default     = "naughlan-creator/minierp-aks"
   description = "GitHub repo (owner/name) allowed to sign in via OIDC"
 }
+
+variable "github_owner_id" {
+  type        = string
+  default     = "185542165"
+  description = "Immutable GitHub owner ID (gh api repos/OWNER/REPO --jq .owner.id)"
+}
+
+variable "github_repo_id" {
+  type        = string
+  default     = "1486950316"
+  description = "Immutable GitHub repo ID (gh api repos/OWNER/REPO --jq .id)"
+}
