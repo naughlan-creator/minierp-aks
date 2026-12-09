@@ -76,3 +76,10 @@ Cause: the AKS Backup extension (Velero's Azure plugin) authenticates to its bac
 Fix: gave the extension a dedicated storage account (stminierpakb...) with Storage Account Contributor scoped to that account only. Waited about 10 minutes for propagation, then recreated the backup instance with terraform apply -replace. Status: ProtectionConfigured.
 Lesson: a role that grants key access grants full control of the whole account, including deleting blobs. Granting it on the shared account would have let a compromised extension delete the SQL backups, which were deliberately protected from deletion (decision 015). Separate storage accounts by who may delete, not just by purpose. Also: Terraform depends_on orders creation, not RBAC propagation; a time_sleep between role assignments and dependent resources avoids a second apply.
 In production: dedicated backup-staging accounts per blast radius, plus immutability (WORM) on the SQL backup container so even key holders can't delete within the retention period.
+
+## Issue 14: Backup scripts silently excluded from git
+Symptom: git status didn't list charts/minierp/files/backup/ even though the scripts were new.
+What I checked: git check-ignore -v showed .gitignore:266: Backup*/.
+Cause: the Visual Studio .gitignore template's Backup*/ rule matched the chart folder backup/, because git on Windows is case-insensitive.
+Fix: a negation rule, !charts/minierp/files/backup/.
+Lesson: deploying from a working copy hides missing files. Deploy from a clean clone, or from CI, to catch them. Review a template .gitignore rather than adopting it wholesale.

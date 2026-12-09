@@ -13,3 +13,4 @@ output "tenant_a_client_id" { value = azurerm_user_assigned_identity.tenant_a.cl
 output "backup_blob_endpoint" { value = azurerm_storage_account.backups.primary_blob_endpoint }
 output "data_resource_group" { value = azurerm_resource_group.data.name }
 output "backup_vault_name" { value = azurerm_data_protection_backup_vault.main.name }
+output "files_backup_vault" { value = azurerm_recovery_services_vault.files.name }

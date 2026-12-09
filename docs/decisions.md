@@ -23,6 +23,8 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 017 | Apply OS security updates in the runtime image | Accepted |
 | 018 | Nightly restore-verify into a throwaway SQL instance | Accepted |
 | 019 | Tenant data in a dedicated resource group, not the AKS node RG | Accepted |
+| 020 | Layer 2: Azure Backup for AKS (namespace objects + disk snapshots) | Accepted |
+| 021 | Documents shares protected by a Recovery Services vault, not AKS Backup | Accepted |
 
 ---
 
@@ -221,3 +223,24 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 - **Consequences:** Disks, shares and their snapshots survive cluster deletion or replacement. The cluster identity has broad rights on one RG. StorageClass parameters are immutable, so moving storage always means new volumes plus a data migration (here a reseed; for a real customer a restore or copy). `Retain` leaves released volumes behind, which must be cleaned up by hand.
 - **Alternatives considered:** Pre-create the storage account in Terraform and reference it in the StorageClass (more control, but the suffixed name would go stale in committed YAML). Keep data in the node RG and rely only on `BACKUP TO URL` (covers the database but not the documents share).
 - **Revisit:** Move the data RG, Key Vault, ACR and backup storage into a separate Terraform stack, so a routine `terraform destroy` of compute can't touch them. Narrow the Contributor grant to specific roles once the exact set the CSI drivers need is confirmed.
+
+## 020: Layer 2: Azure Backup for AKS (namespace objects + disk snapshots)
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** `BACKUP TO URL` (decision 014) covers only the database. Rebuilding a tenant also needs its Kubernetes objects (Deployments, Services, CronJobs, SecretProviderClass, PVC definitions) and its volumes, restorable together into the same or a new namespace or cluster.
+- **Decision:** Azure Backup for AKS, all in Terraform: a backup vault (system-assigned identity), the backup extension installed in the cluster, a trusted access role binding (`backup-operator`) so the vault reaches the API with no kubeconfig, a daily 02:00 UTC policy keeping Operational-tier snapshots for 7 days, and one backup instance covering namespace `tenant-a` with volume snapshots and cluster-scoped resources. Snapshots are written to `rg-minierp-dev-data` (decision 019). The extension has a **dedicated storage account** with Storage Account Contributor scoped to it, because it authenticates with the account key (see [breakage-log Issue 13](breakage-log.md#issue-13-aks-backup-instance-in-protectionerror-extension-cant-list-storage-keys)).
+- **Consequences:** The first backup (about 20 minutes) produced a restore point with a CSI snapshot of `data-sql-0`. The snapshot is **crash-consistent**, so Layer 1 stays the authoritative copy of the database; Layer 2 restores everything around it. The Azure Files documents volume was **skipped** (see decision 021). Limits: one backup instance per cluster per vault, so tenants share a policy; no Vault-tier copy, so no protection against snapshot deletion and no cross-region restore. A protected-instance fee applies per namespace.
+- **Alternatives considered:** Velero installed and managed by hand (more control, but I'd own upgrades, credentials and storage wiring). Granting the extension key access to the SQL backups account (rejected: key access includes deleting the SQL backups, which decision 015 deliberately prevents).
+- **Revisit:** Add a Vault-tier retention rule for the disk (protection against snapshot deletion, cross-region restore) once costs are measured. Add a `time_sleep` between role assignments and the backup instance so one apply is enough. One backup instance per tenant if per-tenant policies are needed.
+
+## 021: Documents shares protected by a Recovery Services vault, not AKS Backup
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** AKS Backup skipped the Azure Files documents volume. Microsoft supports Azure Files volumes in AKS Backup on the Operational tier only (max 30 days), and documents enabling it through the Azure portal only, which would drift from the Terraform-managed backup instance. Until this decision, invoice files had no backup at all.
+- **Decision:** A Recovery Services vault and a file share policy (daily 02:30 UTC, kept 14 days) in Terraform. Each tenant's share is enrolled by a script that reads the storage account and share names from the PV's `volumeHandle` (`resourceGroup#account#share#...`), because the CSI driver chose those names. That script will become a step in tenant onboarding. Soft delete on the vault is mandatory (Azure "secure by default") and stays on.
+- **Consequences:** Single-file restore works and is proven: an invoice file was deleted, `verify` reported it missing, the file was restored from a recovery point to its original location, and `verify` matched the baseline again (stored SHA-256 identical). Share snapshots live in the documents storage account in the data RG, so they survive cluster deletion. Costs: a second backup system to run and monitor. Mandatory soft delete means a vault whose items were deleted can't be removed for 14 days, so routine `terraform destroy` must leave the vault alone (teardown runbook: `terraform state rm` the vault and policy, or keep the vault in a long-lived stack).
+- **Alternatives considered:** Enable Azure Files in AKS Backup through the portal (one system, but configured outside Terraform and limited to 30 days). A statically provisioned share created by Terraform and protected there (fully in code, but needs a documents migration, and the kubelet identity would need the account key, which any pod can reach through the node's metadata endpoint).
+- **Open issue:** the CSI driver reuses one storage account for every share created from the same StorageClass, so another tenant's documents would land in tenant-a's storage account. Per-tenant isolation needs a storage account per tenant.
+- **Revisit:** Tenant onboarding: per-tenant storage account and automatic share enrolment. Move both backup vaults into the long-lived Terraform stack.
