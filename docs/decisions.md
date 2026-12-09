@@ -21,6 +21,8 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 015 | Backup SAS from a stored access policy (write/list only), stored in Key Vault | Accepted |
 | 016 | Backups run as Kubernetes CronJobs, not SQL Agent | Accepted |
 | 017 | Apply OS security updates in the runtime image | Accepted |
+| 018 | Nightly restore-verify into a throwaway SQL instance | Accepted |
+| 019 | Tenant data in a dedicated resource group, not the AKS node RG | Accepted |
 
 ---
 
@@ -198,3 +200,24 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 - **Consequences:** Patches land as soon as Ubuntu releases them, without waiting for Microsoft's rebuild. The image contents now depend on the build date, so two builds of the same commit can differ. That's acceptable because deployments use the immutable commit-SHA tag. The image is slightly larger.
 - **Alternatives considered:** Upgrade only the affected packages (smaller, but every future CVE needs a commit). `.trivyignore` (not justified when a fix exists). Turning the gate off during recovery (rejected: a documented break-glass exception with an owner and expiry is the right tool for real emergencies).
 - **Revisit:** Add a scheduled weekly rebuild and Dependabot/Renovate for base image digests. Write the break-glass procedure into the runbooks.
+
+## 018: Nightly restore-verify into a throwaway SQL instance
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** `CHECKSUM` and `RESTORE VERIFYONLY` prove a backup file is readable, not that it restores into a working database with correct data. A backup job can "succeed" while producing something useless.
+- **Decision:** A CronJob (`sql-restore-verify`, 03:00 UTC) runs a throwaway SQL Server as a native sidecar (`initContainer` with `restartPolicy: Always`, `emptyDir` storage). It reads the latest chain (newest full backup plus all later log backups) from production's `msdb`, restores it from Blob storage, then runs `DBCC CHECKDB` and the same business invariants as `/verify` (allocated stock equals open demand, every invoiced order has an invoice, data isn't empty). It logs the restore duration. `backoffLimit: 0`, so a failure is never retried into a pass.
+- **Consequences:** Every night produces either proof that the backups restore, together with a database-layer RTO measurement, or a failed Job to alert on. Production SQL is never touched. Proven both ways: a clean run passed, and a deliberately broken invariant (backed up, then restored) failed the Job. The throwaway instance needs about 2.5 GiB of memory, which is significant on a 2-node cluster.
+- **Limitations:** The chain is read from production's `msdb`. If production SQL is lost, the chain has to be found by listing the backup container instead (drill runbook). Only the database is verified; the documents share is covered by the volume-level backup.
+- **Alternatives considered:** Restore into a second database on the production instance (competes for memory and I/O, and risks the production instance). Rely on `VERIFYONLY` only (doesn't prove a working restore). Manual restore tests (they stop happening).
+- **Revisit:** Read the chain from the container listing so the job works without production. Compare the restored counts against a `verify` snapshot taken at backup time.
+
+## 019: Tenant data in a dedicated resource group, not the AKS node RG
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** The SQL disk and the documents share were created in `rg-minierp-dev-nodes`, which AKS owns and deletes with the cluster. `reclaimPolicy: Retain` didn't help when the cluster was replaced: tenant-a's data was lost (see [breakage-log Issue 11](breakage-log.md#issue-11-tenant-a-lost-when-the-cluster-was-replaced-retain-didnt-protect-it)). Azure Backup for AKS also keeps snapshots next to the data (disk snapshots in a chosen RG, Azure Files snapshots inside the storage account), so snapshots in the node RG would be lost in the same incident.
+- **Decision:** A Terraform-managed `rg-minierp-dev-data` (no random suffix, so its name is stable and safe to commit). New StorageClasses `disk-premium-retain-data` and `files-retain-data` set `resourceGroup: rg-minierp-dev-data`; the Files driver creates and reuses a storage account there. The cluster's control-plane identity has Contributor on the data RG (needed for disks; covers Storage Account Contributor for Files). Tenant-a was moved by uninstalling, deleting the namespace, cleaning up the retained volumes by hand, reinstalling and reseeding.
+- **Consequences:** Disks, shares and their snapshots survive cluster deletion or replacement. The cluster identity has broad rights on one RG. StorageClass parameters are immutable, so moving storage always means new volumes plus a data migration (here a reseed; for a real customer a restore or copy). `Retain` leaves released volumes behind, which must be cleaned up by hand.
+- **Alternatives considered:** Pre-create the storage account in Terraform and reference it in the StorageClass (more control, but the suffixed name would go stale in committed YAML). Keep data in the node RG and rely only on `BACKUP TO URL` (covers the database but not the documents share).
+- **Revisit:** Move the data RG, Key Vault, ACR and backup storage into a separate Terraform stack, so a routine `terraform destroy` of compute can't touch them. Narrow the Contributor grant to specific roles once the exact set the CSI drivers need is confirmed.
