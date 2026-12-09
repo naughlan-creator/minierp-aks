@@ -1,0 +1,18 @@
+2026-12-09T10:27:25Z Data checks
+table           rows       
+--------------- -----------
+StockItems               20
+SalesOrders             198
+SalesOrderLines         505
+Invoices                105
+PeriodEndRuns             0
+Invariants OK
+2026-12-09T10:27:25Z RESTORE-VERIFY OK (total 10s)
+PS C:\Users\naugh\SysPro> .\scripts\verify.ps1
+Tenant tenant-a  ok=True  fingerprint=5ab58f24d3d46ec1e741ee3f77e2c7def2a4a510d77053f5c0563fe1d500e235
+
+stockItems             : 20
+salesOrders            : 198
+salesOrderLines        : 505
+invoices               : 105
+periodEndRunsCompleted : 0

@@ -1,0 +1,13 @@
+2026-12-09T10:30:25Z Data checks
+table           rows       
+--------------- -----------
+StockItems               20
+SalesOrders             198
+SalesOrderLines         505
+Invoices                105
+PeriodEndRuns             0
+Msg 50000, Level 16, State 1, Server restore-verify-manual-2-dlz4f, Line 26
+Restored database has 1 invariant violation(s)
+PS C:\Users\naugh\SysPro> kubectl get job restore-verify-manual-2 -n tenant-a
+NAME                      STATUS   COMPLETIONS   DURATION   AGE
+restore-verify-manual-2   Failed   0/1           73s        73s

@@ -1,0 +1,3 @@
+PS C:\Users\naugh\SysPro> $blob = 'log/MiniErp_20261209T095923Z.trn'        
+PS C:\Users\naugh\SysPro> try { Invoke-RestMethod -Method Delete -Uri ("$backupUrl/$blob" + '?' + $sasCheck) ; 'DELETED (bad!)' } catch { $_.Exception.Response.StatusCode }
+Forbidden
