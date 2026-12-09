@@ -17,6 +17,10 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 011 | Documents on Azure Files (RWX) with uid/gid mount options | Accepted |
 | 012 | Migrations as a Helm hook (post-install, pre-upgrade), without `--wait` | Accepted |
 | 013 | Infrastructure-derived values passed at deploy time, not committed | Accepted |
+| 014 | App-consistent SQL backups with `BACKUP TO URL` (full nightly, log every 15 min) | Accepted |
+| 015 | Backup SAS from a stored access policy (write/list only), stored in Key Vault | Accepted |
+| 016 | Backups run as Kubernetes CronJobs, not SQL Agent | Accepted |
+| 017 | Apply OS security updates in the runtime image | Accepted |
 
 ---
 
@@ -154,3 +158,43 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 - **Consequences:** Rebuilds can't leave committed values stale. The deploy command is long, so it will be wrapped in a script / pipeline job.
 - **Alternatives considered:** Commit the values per environment (goes stale). Fix the random suffix (stable names, but less safe if a name collides globally).
 - **Revisit:** When the deploy moves into CI, read the values from Terraform outputs in the pipeline instead of from GitHub variables set by hand.
+
+## 014: App-consistent SQL backups with `BACKUP TO URL` (full nightly, log every 15 min)
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** The tenant database needs point-in-time recovery, with backups held outside the cluster. Losing the whole cluster, node resource group included, wiped tenant-a when no backups existed (see [breakage-log Issue 11](breakage-log.md#issue-11-tenant-a-lost-when-the-cluster-was-replaced-retain-didnt-protect-it)).
+- **Decision:** SQL Server streams backups straight to Blob storage (ZRS, versioning, soft delete): a full backup at 01:00 UTC with `COMPRESSION, CHECKSUM`, followed by `RESTORE VERIFYONLY`, and a log backup every 15 minutes. The database is kept in the FULL recovery model. If the log chain is missing (new database), the log job takes a full backup instead of failing. A lifecycle policy deletes backups after 14 days.
+- **Consequences:** RPO of about 15 minutes, and restore to any minute within the retention window. Backups live outside the cluster and its node resource group. `VERIFYONLY` proves the file is readable but not that it restores into a working database, which a separate restore-verify job is for. Log backups older than the oldest full backup are useless, so 14 days is the real recovery window.
+- **Alternatives considered:** Volume snapshots only (crash-consistent, no point-in-time recovery; kept as the second layer). Backup to a local PVC (lost together with the cluster).
+- **Revisit:** Production: GZRS or a copy to a paired region, an immutability (WORM) policy, and retention driven by customer contract.
+
+## 015: Backup SAS from a stored access policy (write/list only), stored in Key Vault
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** SQL Server 2022 in a container can't use managed identity for `BACKUP TO URL` (that needs Arc or an Azure VM), so it needs a SAS token.
+- **Decision:** Each tenant gets its own container with a stored access policy `sql-backup`: read, write and list, **no delete**, 90-day expiry. The SAS references the policy, is signed once by an operator with the account key (held in an environment variable, never in history), and is stored in Key Vault via `--file` (az.cmd would mangle `&` and `%`). Pods receive it through CSI and workload identity. Each backup run re-creates the SQL credential from the current SAS.
+- **Consequences:** Revocable per tenant by deleting the policy, without rotating account keys. SQL Server can't delete its own backups, so a compromised sysadmin can't wipe them. Rotation needs no SQL change. Trade-off: shared-key access stays enabled on the storage account so the SAS can be signed.
+- **Alternatives considered:** A user-delegation SAS (signed by Entra, no account key, but valid for at most 7 days, so it needs an automated rotation job). An account-level SAS (too broad). Managed identity (not supported for SQL Server in a container).
+- **Revisit:** Move SAS issuance into the tenant onboarding script, then consider a user-delegation SAS with automated rotation and disabling shared keys.
+
+## 016: Backups run as Kubernetes CronJobs, not SQL Agent
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** Backup failures must be visible to the platform's monitoring, not only from inside SQL Server.
+- **Decision:** Two CronJobs (`sql-backup-full`, `sql-backup-log`), generated from one template, run `sqlcmd` from the SQL image against the `sql` Service. The scripts are real files in the chart (`files/backup/`), packaged as a ConfigMap. `concurrencyPolicy: Forbid` and `sqlcmd -b` make a SQL error fail the Job.
+- **Consequences:** A failed backup is a failed Job, which cluster monitoring can alert on. Ad-hoc runs use `kubectl create job --from=cronjob/...`. The SQL image is large (about 1.5 GB), so a node's first backup pulls it.
+- **Alternatives considered:** SQL Agent jobs (failures are invisible outside SQL). A separate small sqlcmd image (smaller, but one more image to patch).
+- **Revisit:** When monitoring is added: alert on Job failure and on "no successful backup for more than 25h".
+
+## 017: Apply OS security updates in the runtime image
+
+- **Date:** 2026-12-09
+- **Status:** Accepted
+- **Context:** The Trivy gate blocked the build during a tenant recovery. A glibc CVE was fixed in Ubuntu's repositories but not yet in the `aspnet:10.0` base image (see [breakage-log Issue 12](breakage-log.md#issue-12-ci-blocked-by-trivy-during-tenant-recovery-glibc-cve)).
+- **Decision:** The runtime stage runs `apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*` before switching to the non-root user. The scan gate stays at CRITICAL and HIGH with fixes available.
+- **Consequences:** Patches land as soon as Ubuntu releases them, without waiting for Microsoft's rebuild. The image contents now depend on the build date, so two builds of the same commit can differ. That's acceptable because deployments use the immutable commit-SHA tag. The image is slightly larger.
+- **Alternatives considered:** Upgrade only the affected packages (smaller, but every future CVE needs a commit). `.trivyignore` (not justified when a fix exists). Turning the gate off during recovery (rejected: a documented break-glass exception with an owner and expiry is the right tool for real emergencies).
+- **Revisit:** Add a scheduled weekly rebuild and Dependabot/Renovate for base image digests. Write the break-glass procedure into the runbooks.

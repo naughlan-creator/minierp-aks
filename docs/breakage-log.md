@@ -45,3 +45,26 @@ fix: looked up the release's commit SHA and added it to the workflow
 Symptom: the present subject included the immutable IDs.
 Fix: put the new subject in locals instead of the resource
 Lesson: read what the plan changes, not just the count
+
+## Issue 10: kubectl: no such host after az aks start
+Symptom: kubectl failed with "dial tcp: lookup aks-minierp-dev-qtxd387v.hcp.uksouth.azmk8s.io: no such host".
+What I checked: az aks show reported the cluster Running with a different FQDN (kr32eg90). First theory (a cached negative DNS lookup while the cluster was stopped) was wrong; ipconfig /flushdns didn't help.
+Cause: kubeconfig pointed at the old cluster's FQDN; the cluster had been replaced (see Issue 11).
+Fix: az aks get-credentials --overwrite-existing, then kubelogin convert-kubeconfig -l azurecli.
+Lesson: compare the FQDN in kubeconfig with az aks show before debugging DNS. The resume runbook should be: start, wait for provisioningState Succeeded, refresh credentials, check node ages.
+
+## Issue 11: Tenant-a lost when the cluster was replaced (Retain didn't protect it)
+Symptom: after resuming, kubectl couldn't resolve the API server. helm upgrade said the release didn't exist. No tenant-a namespace and no disks in the node RG.
+What I checked: new FQDN (qtxd387v → kr32eg90), node and namespace age about 44 minutes, az disk list empty. The Key Vault had also been recreated (the SA password secret was missing) and ACR was empty ("repository minierp is not found"), so the whole rg-minierp-dev was rebuilt, not just the cluster.
+Cause: the resource group's resources were destroyed and recreated between 12-08 and 12-09 (trigger still to be confirmed from the activity log). PV disks and the Files share live in the AKS-owned node resource group, which is deleted with the cluster. reclaimPolicy: Retain only guards against Kubernetes deleting a volume, not against deleting the cluster.
+Impact: total loss of tenant-a data (no backups existed yet, RPO = everything). Also lost: the SA password secret, every image in ACR, and two GitHub variables went stale again (AZURE_CLIENT_ID, ACR_NAME; see Issue 6).
+Fix: updated the GitHub variables and re-ran CI to push the image (blocked by Issue 12). Then: recreate the SA password, reinstall the chart, reseed, take a new baseline, and start backups straight away.
+In production: backups before data; prevent accidental cluster replacement (lifecycle { prevent_destroy = true } on the cluster; review every plan for -/+); put tenant data outside the node resource group (StorageClass resourceGroup parameter) so it outlives the cluster.
+
+## Issue 12: CI blocked by Trivy during tenant recovery (glibc CVE)
+Symptom: an image that passed on 12-07 failed the scan on 12-09 with 2 HIGH findings (libc6 / libc-bin, CVE-2026-136270). Push to ACR was skipped, so there was no image to deploy for the recovery.
+What I checked: gh run view --log-failed | Select-String 'Total:|CVE-'. Installed 2.39-0ubuntu8.12, fixed in 2.39-0ubuntu8.13: the fix was in Ubuntu's repositories but not yet in the aspnet:10.0 base image.
+Cause: a new CVE was published between builds. The base image lags behind OS patches.
+Fix: apt-get update && apt-get upgrade -y in the runtime stage of the Dockerfile (see decision 017).
+Recovery time added: about 10 minutes.
+Lesson: a security gate can block an emergency deploy. Have a documented break-glass process (a time-limited exception with a named owner), and rebuild images on a schedule so OS patches never pile up.
