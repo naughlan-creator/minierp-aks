@@ -1,0 +1,104 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sql-restore-verify
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sql-restore-verify
+spec:
+  schedule: {{ .Values.backup.restoreVerifySchedule | quote }}
+  timeZone: {{ .Values.backup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0             # a failed verification must stay failed, never be retried into a pass
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            {{- include "minierp.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: sql-restore-verify
+        spec:
+          restartPolicy: Never
+          serviceAccountName: minierp
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+          initContainers:
+            # Native sidecar: starts before the main container, and is stopped automatically when it exits.
+            - name: scratch-sql
+              image: {{ .Values.sql.image }}
+              restartPolicy: Always
+              env:
+                - name: ACCEPT_EULA
+                  value: "Y"
+                - name: MSSQL_PID
+                  value: Developer
+                - name: MSSQL_MEMORY_LIMIT_MB
+                  value: "2048"
+                - name: MSSQL_SA_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: minierp-sql
+                      key: MSSQL_SA_PASSWORD
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 2560Mi
+                limits:
+                  memory: 2560Mi
+              startupProbe:
+                tcpSocket:
+                  port: 1433
+                periodSeconds: 5
+                failureThreshold: 60
+              volumeMounts:
+                - name: scratch-data
+                  mountPath: /var/opt/mssql
+          containers:
+            - name: restore-verify
+              image: {{ .Values.sql.image }}
+              command: ["bash"]
+              args: ["/scripts/restore-verify.sh"]
+              env:
+                - name: DB
+                  value: MiniErp
+                - name: BACKUP_URL
+                  value: {{ required "backup.containerUrl is required" .Values.backup.containerUrl | quote }}
+                - name: SQLCMDPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: minierp-sql
+                      key: MSSQL_SA_PASSWORD
+                - name: BACKUP_SAS
+                  valueFrom:
+                    secretKeyRef:
+                      name: minierp-backup
+                      key: BACKUP_SAS
+              securityContext:
+                {{- include "minierp.containerSecurity" . | nindent 16 }}
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  memory: 256Mi
+              volumeMounts:
+                - name: scripts
+                  mountPath: /scripts
+                  readOnly: true
+                - name: kv
+                  mountPath: /mnt/secrets
+                  readOnly: true
+          volumes:
+            - name: scripts
+              configMap:
+                name: sql-backup-scripts
+            - name: scratch-data
+              emptyDir:
+                sizeLimit: 20Gi
+            {{- include "minierp.kvVolume" . | nindent 12 }}

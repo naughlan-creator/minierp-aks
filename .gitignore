@@ -499,3 +499,6 @@ app/data/
 *.tfplan
 tfplan
 *.secret.auto.tfvars
+
+# The VS template's "Backup*/" also matches our chart's backup scripts (case-insensitive on Windows).
+!charts/minierp/files/backup/

@@ -30,3 +30,38 @@ mountOptions:
   - cache=strict
   - nosharesock
   - actimeo=30
+---
+# SQL data disks, created in the data RG so they survive cluster deletion.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: disk-premium-retain-data
+provisioner: disk.csi.azure.com
+parameters:
+  skuName: Premium_LRS
+  resourceGroup: rg-minierp-dev-data
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+---
+# Documents shares; the CSI driver creates (and reuses) a storage account in the data RG.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: files-retain-data
+provisioner: file.csi.azure.com
+parameters:
+  skuName: Standard_ZRS
+  resourceGroup: rg-minierp-dev-data
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+mountOptions:
+  - dir_mode=0770
+  - file_mode=0660
+  - uid=1654
+  - gid=1654
+  - mfsymlinks
+  - cache=strict
+  - nosharesock
+  - actimeo=30

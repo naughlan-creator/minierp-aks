@@ -10,7 +10,7 @@ keyVault:
 
 sql:
   image: mcr.microsoft.com/mssql/server:2022-latest
-  storageClass: managed-premium-retain
+  storageClass: disk-premium-retain-data
   dataSize: 16Gi
   memoryLimitMb: 2304     # SQL's own cap: about 75% of the container limit
   resources:
@@ -35,9 +35,17 @@ api:
       memory: 512Mi
 
 documents:
-  storageClass: files-retain
+  storageClass: files-retain-data
   size: 10Gi
 
 periodEnd:
   schedule: "30 2 * * *"
   timeZone: Europe/London
+
+backup:
+  containerUrl: ""            # https://<account>.blob.core.windows.net/<tenant>, set at install time
+  sasSecret: ""               # Key Vault secret name, e.g. tenant-a-backup-sas
+  fullSchedule: "0 1 * * *"
+  logSchedule: "*/15 * * * *"
+  restoreVerifySchedule: "0 3 * * *"
+  timeZone: Etc/UTC
