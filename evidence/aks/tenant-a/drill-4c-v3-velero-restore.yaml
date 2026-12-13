@@ -1,0 +1,47 @@
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  creationTimestamp: "2026-12-13T14:51:29Z"
+  finalizers:
+  - restores.velero.io/external-resources-finalizer
+  generation: 6
+  name: res.8ed15603-f704-11f1-bf02-f44eb46c92a8.202612131451239364224
+  namespace: dataprotection-microsoft
+  resourceVersion: "297735"
+  uid: 2f8fac98-2ab7-4e1f-808f-6370429b0795
+spec:
+  backupName: bkp.c03517d2-f703-11f1-8aaa-f44eb46c92a8.202612131446161890289
+  excludedNamespaces:
+  - gatekeeper-system
+  excludedResources:
+  - namespaces
+  - nodes
+  - events
+  - events.events.k8s.io
+  - backups.velero.io
+  - restores.velero.io
+  - resticrepositories.velero.io
+  - csinodes.storage.k8s.io
+  - volumeattachments.storage.k8s.io
+  - backuprepositories.velero.io
+  existingResourcePolicy: none
+  hooks: {}
+  includeClusterResources: true
+  includedNamespaces:
+  - tenant-a
+  includedResources:
+  - persistentvolumeclaims
+  - volumesnapshots
+  - volumesnapshotcontents
+  itemOperationTimeout: 10m0s
+  namespaceMapping:
+    tenant-a: tenant-a-restoretest
+  restorePVs: true
+status:
+  completionTimestamp: "2026-12-13T14:51:32Z"
+  hookStatus: {}
+  phase: Completed
+  progress:
+    itemsRestored: 7
+    totalItems: 7
+  startTimestamp: "2026-12-13T14:51:29Z"

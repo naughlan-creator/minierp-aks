@@ -8,6 +8,7 @@
 | 4a | SQL PVC `data-sql-0` deleted (disk retained by `Retain`) | Rebind the retained PV: clear `claimRef` UID, scale StatefulSet 0 → 1 | 4m 01s | 0 | MATCHES (same PV/disk) | drill-4a-before.json, drill-4a-after.json |
 | 4b | SQL PVC, PV **and Azure disk** deleted | Layer 1: empty SQL instance, credential from backup job, restore `BACKUP TO URL` chain found by listing the container | ~5m 26s | 0 (probe order restored: a scheduled log backup ran after it) | Restored; baseline + probe order | drill-4bc-v2-before.json, drill-4b-v2-after.json |
 | 4c | SQL PVC, PV **and Azure disk** deleted | Layer 2 (AKS Backup) **FAILED**: vault said Completed, Velero PartiallyFailed, nothing restored. Fell back to Layer 1. | 29m 37s | 0 (Layer 1 fallback) | **Layer 2 failed**; Layer 1 fallback MATCHES | drill-4c-v2-velero-restore.txt, drill-4c-v2-after.json |
+| 4c rerun | Nothing (off the clock): AKS Backup restore of `data-sql-0` into scratch namespace `tenant-a-restoretest` | Layer 2 with corrected config: snapshot types included, namespace mapped | n/a (vault job 3m 37s) | n/a | **Layer 2 proven**: Velero Completed (0 errors); disk `Copy` from snapshot; MiniErp files identical to production | drill-4c-v2-velero-results.json, drill-4c-v3-restoretest.txt, drill-4c-v3-velero-restore.yaml |
 | 5 | Whole tenant namespace | AKS Backup + RSV + Layer 1 | | | | |
 | 6 | (clone) tenant-a → new namespace | AKS Backup restore to new namespace | | n/a | | |
 | 7 | Bad UPDATE (logical corruption) | Point-in-time restore (STOPAT) | | | | |
@@ -120,8 +121,26 @@
 | T1 (verify MATCHES `drill-4b-v2-after.json`) | 2026-12-13T15:11:38+02:00 |
 | RTO | **29m 37s**: ~11m before the restore was triggered (missed step), ~4m vault job, ~9m to discover nothing was restored and decide, ~6m Layer 1 fallback |
 | RPO | **0**: `MATCHES`; the probe `SO000576` is present |
-| Layer 2 result | **Failed.** Likely cause (not yet confirmed from the Velero logs): the type filter allowed only PVCs/PVs and **excluded the `VolumeSnapshot`/`VolumeSnapshotContent` objects** that link the PVC to its CSI snapshot. |
+| Layer 2 result | **Failed.** Cause (confirmed from the Velero results file, see the 4c rerun): the type filter allowed only PVCs/PVs and **excluded the `VolumeSnapshot` object** that links the PVC to its CSI snapshot. Error: `Failed to get Volumesnapshot tenant-a/865e0516... to restore PVC tenant-a/data-sql-0: ... not found`. |
 | Key finding | **The vault reported `Completed` for a restore Velero reported as `PartiallyFailed`, which restored no volume.** Only the gate (PVC Bound, disk create option not `Empty`) caught it. Never trust a restore status; check the result. |
 | Afterwards | New chain: `backup-full-after-4c-v2` at 15:11:55 |
-| Follow-ups | 1. Rerun 4c **off the clock** with the snapshot types included (or a label selector instead of a type filter). 2. Read the Velero error text (restore logs). 3. Breakage log: see [Issue 15](../../../docs/breakage-log.md#issue-15-aks-backup-restore-reported-completed-but-restored-nothing). 4. Script the restore procedure, since the missed trigger alone cost about 11 minutes. |
-| Evidence | `drill-4c-v2-velero-restore.txt` (controller log + Restore object), `drill-4c-v2-after.json` |
+| Follow-ups | 1. ~~Rerun 4c off the clock with the snapshot types included~~: done, see the 4c rerun below. 2. ~~Read the Velero error text~~: done (`drill-4c-v2-velero-results.json`). 3. Breakage log: see [Issue 15](../../../docs/breakage-log.md#issue-15-aks-backup-restore-reported-completed-but-restored-nothing). 4. Script the restore procedure, since the missed trigger alone cost about 11 minutes. |
+| Evidence | `drill-4c-v2-velero-restore.txt` (controller log + Restore object), `drill-4c-v2-velero-results.json` (Velero error and warnings), `drill-4c-v2-after.json` |
+
+### Drill 4c rerun: Layer 2 restore into a scratch namespace (2026-12-13, off the clock)
+
+| | |
+|---|---|
+| Purpose | Prove the corrected AKS Backup restore config without touching tenant-a |
+| Why 4c failed | Velero results file: `Failed to get Volumesnapshot tenant-a/865e0516... to restore PVC tenant-a/data-sql-0: ... not found`. The 3 warnings were the documents PV/PVC already existing (harmless). The cluster-scoped `VolumeSnapshotContent` had been restored, but the namespaced `VolumeSnapshot` was filtered out. |
+| Recovery point | Ad-hoc AKS backup, job 16:44:56–16:49:06 (4m 10s), recovery point `08ae44ec` at 16:48:15 |
+| Restore config | `included_namespaces` `tenant-a`; `namespace_mappings` `tenant-a` → `tenant-a-restoretest`; `included_resource_types` `persistentvolumeclaims`, **`volumesnapshots`, `volumesnapshotcontents`**; cluster resources on; `RestoreWithVolumeData`; conflict policy Skip |
+| Vault job | `a87ef139`: Restore **Completed**, 16:50:43–16:54:20 (3m 37s) |
+| Velero restore | `res.8ed15603-...`: **Completed**, 0 errors, 0 warnings, 7 items |
+| Gate | `data-sql-0` **Bound** to `pvc-a5f7f819`; disk create option **`Copy`** from an AKS Backup snapshot; `rg-minierp-dev-data`, zone 2, Premium_LRS, `Retain` |
+| Data check | A throwaway pod mounted the PVC read-only. `MiniErp.mdf` and `MiniErp_log.ldf` (8 MiB each), last write 14:45:01.783Z, **identical to production to the nanosecond** (the snapshot moment). |
+| Side effect | `documents` PVC restored `Pending` in the scratch namespace: AKS Backup doesn't snapshot Azure Files, and its PV is still bound to tenant-a. Expected; the documents share is covered by the RSV. |
+| Clean-up | Deleted the scratch namespace, PV `pvc-a5f7f819`, its disk, and 5 orphan `VolumeSnapshotContent`s (2 from the failed runs, 3 from this one; `Retain`, so the vault's snapshots were untouched). tenant-a's SQL and API pods were never restarted. |
+| Conclusion | Layer 2 works. A type-filtered restore must include `volumesnapshots` and `volumesnapshotcontents`; gate on the Velero Restore phase, not the vault job. |
+| Follow-ups | Script the restore (config → validate → trigger → wait → Velero phase gate); check for orphan VSCs after any restore. |
+| Evidence | `drill-4c-v2-velero-results.json`, `drill-4c-v3-restoretest.txt`, `drill-4c-v3-velero-restore.yaml` |

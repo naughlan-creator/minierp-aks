@@ -1,0 +1,90 @@
+# Drill 4c v3: AKS Backup restore into tenant-a-restoretest (off the clock)
+## Vault job a87ef139 (restore of RP 08ae44ec, 14:48:15Z)
+[
+  {
+    "duration": "00:03:37.2658948",
+    "end": "2026-12-13T14:54:20.7017514Z",
+    "start": "2026-12-13T14:50:43.4358566Z",
+    "status": "Completed"
+  }
+]
+## Restore config
+{
+  "conflict_policy": "Skip",
+  "excluded_namespaces": null,
+  "excluded_resource_types": null,
+  "include_cluster_scope_resources": true,
+  "included_namespaces": [
+    "tenant-a"
+  ],
+  "included_resource_types": [
+    "persistentvolumeclaims",
+    "volumesnapshots",
+    "volumesnapshotcontents"
+  ],
+  "label_selectors": null,
+  "namespace_mappings": {
+    "tenant-a": "tenant-a-restoretest"
+  },
+  "object_type": "KubernetesClusterRestoreCriteria",
+  "persistent_volume_restore_mode": "RestoreWithVolumeData",
+  "resource_modifier_reference": null,
+  "restore_hook_references": null,
+  "staging_resource_group_id": null,
+  "staging_storage_account_id": null
+}
+## Velero restores
+NAME                                                             PHASE             ERR      WARN     ITEMS
+res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316   PartiallyFailed   1        3        6
+res.6d446c38-f6f3-11f1-9aa0-f44eb46c92a8.202612131248474088002   PartiallyFailed   1        3        6
+res.8ed15603-f704-11f1-bf02-f44eb46c92a8.202612131451239364224   Completed         <none>   <none>   7
+## Restored objects
+NAME                               STATUS    VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS               VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/data-sql-0   Bound     pvc-a5f7f819-4014-489b-8545-6a8a0b1b6ece   16Gi       RWO            disk-premium-retain-data   <unset>                 4m18s
+persistentvolumeclaim/documents    Pending   pvc-52d5d6b3-d111-400a-92cc-911c8ed90914   0                         files-retain-data          <unset>                 4m18s
+
+NAME                                                                                                      READYTOUSE   SOURCEPVC   SOURCESNAPSHOTCONTENT                                              RESTORESIZE   SNAPSHOTCLASS                                                      SNAPSHOTCONTENT                                                    CREATIONTIME   AGE
+volumesnapshot.snapshot.storage.k8s.io/68d295fbb8c4c4a0e4cd8e98d8a476bd03f5ff16b9ecf2a00e074c6e82cc41db   true                     68d295fbb8c4c4a0e4cd8e98d8a476bd03f5ff16b9ecf2a00e074c6e82cc41db                 azbackup-disk.csi.azure.com-90a391e4-7a0d-41eb-8762-8298474d5684   68d295fbb8c4c4a0e4cd8e98d8a476bd03f5ff16b9ecf2a00e074c6e82cc41db   4m19s          4m19s
+## Restored disk
+{
+  "created": "2026-12-13T14:51:30.8392218+00:00",
+  "opt": "Copy",
+  "sku": "Premium_LRS",
+  "src": "/subscriptions/<subscription-id>/resourceGroups/rg-minierp-dev-data/providers/Microsoft.Compute/snapshots/snapshot-4da32687-39de-4041-a6c0-4653712afffe",
+  "state": "Unattached",
+  "zone": "2"
+}
+## Files on restored disk (restore-inspect pod)
+/mnt/data:
+total 40
+drwxrwsr-x 7 root  mssql  4096 2026-12-13 13:05:35.948095027 +0000 .
+drwxr-xr-x 1 root  root   4096 2026-12-13 14:55:25.024821132 +0000 ..
+drwxrwsr-x 5 mssql mssql  4096 2026-12-13 13:05:33.302219723 +0000 .system
+drwxrwsr-x 2 mssql mssql  4096 2026-12-13 13:10:48.237407174 +0000 data
+drwxrwsr-x 2 mssql mssql  4096 2026-12-13 13:05:41.178849482 +0000 log
+drwxrws--- 2 root  mssql 16384 2026-12-13 13:05:31.000000000 +0000 lost+found
+drwxrwsr-x 2 mssql mssql  4096 2026-12-13 13:05:38.300984576 +0000 secrets
+
+/mnt/data/data:
+total 104468
+drwxrwsr-x 2 mssql mssql     4096 2026-12-13 13:10:48.237407174 +0000 .
+drwxrwsr-x 7 root  mssql     4096 2026-12-13 13:05:35.948095027 +0000 ..
+-rw-rw---- 1 mssql mssql      256 2026-12-13 13:05:38.313983966 +0000 Entropy.bin
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 14:45:01.783221744 +0000 MiniErp.mdf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 14:45:01.778221982 +0000 MiniErp_log.ldf
+-rw-rw---- 1 mssql mssql  4915200 2026-12-13 13:10:52.600201649 +0000 master.mdf
+-rw-rw---- 1 mssql mssql  2097152 2026-12-13 14:45:01.555232601 +0000 mastlog.ldf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 13:10:52.608201272 +0000 model.mdf
+-rw-rw---- 1 mssql mssql 15925248 2026-12-13 13:05:41.398839155 +0000 model_msdbdata.mdf
+-rw-rw---- 1 mssql mssql  1310720 2026-12-13 13:05:51.181381181 +0000 model_msdblog.ldf
+-rw-rw---- 1 mssql mssql  1835008 2026-12-13 13:05:51.278376925 +0000 model_replicatedmaster.ldf
+-rw-rw---- 1 mssql mssql  4915200 2026-12-13 13:05:39.895909706 +0000 model_replicatedmaster.mdf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 13:10:52.604201460 +0000 modellog.ldf
+-rw-rw---- 1 mssql mssql 15925248 2026-12-13 13:05:42.701777991 +0000 msdbdata.mdf
+-rw-rw---- 1 mssql mssql  1310720 2026-12-13 14:45:01.780221886 +0000 msdblog.ldf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 13:05:41.811819768 +0000 tempdb.mdf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 13:05:42.781774236 +0000 tempdb2.ndf
+-rw-rw---- 1 mssql mssql  8388608 2026-12-13 13:12:59.675186952 +0000 templog.ldf
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sdc         16G  108M   16G   1% /mnt/data
+## Clean-up 2026-12-13T16:56:48.9860052+02:00: namespace, PV pvc-a5f7f819, disk, 5 orphan VSCs deleted
