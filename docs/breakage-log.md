@@ -116,3 +116,22 @@ Check afterwards: on the 2026-12-13 start (09:35–09:39 UTC), the new nodes (vm
 Still to do: upgrade_channel = patch has no window of its own (maintenance_window_auto_upgrade), so Kubernetes patch upgrades can still run at any time. Add that window too, or accept the risk for a dev cluster.
 Lesson: auto-upgrade channels without maintenance windows mean "upgrade whenever Azure decides", and for a cluster that is stopped most of the time that means "the moment you start it". Upgrades are planned disruption: schedule them, then treat each one as a drill (PDBs, zone placement, readiness).
 In production: maintenance windows for both channels, set outside business hours and tenant SLAs; PodDisruptionBudgets so a drain can't take all API replicas at once; planned-maintenance notifications and alerts on node NotReady; node image upgrades rolled through dev, then staging, then production.
+
+## Issue 17: point-in-time restore applied no logs, and the copy came online at the wrong point
+Symptom: in drill 7 (bad UPDATE, then a point-in-time restore of a copy, MiniErp_pit), the copy came online but had no PITBEFORE order, which was created 22 seconds before the mistake. The surgical repair then fixed 840 of 841 damaged rows; one stayed at price 0. A second attempt printed "Msg 3217: Invalid value specified for STOPAT parameter" for every RESTORE LOG, and still ended with "RESTORE DATABASE successfully processed".
+What I checked:
+- msdb.dbo.restorehistory for MiniErp_pit: attempts 1 and 2 restored only the full backup (type D); no log rows.
+- The SQL error log: no log restore errors. The statements failed before SQL tried to apply anything.
+- The value passed to STOPAT.
+Cause: two things together.
+1. The incident time T_bad was taken from SYSUTCDATETIME(), which returns datetime2 with 7 decimal places (2026-12-13 17:17:36.8671872). RESTORE ... STOPAT takes datetime, which allows at most 3, so the conversion failed and every RESTORE LOG was rejected.
+2. The restore was one multi-statement sqlcmd -Q batch. A severity-16 error doesn't stop the batch, so after the failed log restores the final RESTORE DATABASE MiniErp_pit WITH RECOVERY still ran, bringing the copy online at the full backup's point (18:04 local) instead of the moment before the mistake.
+Impact: none on production. The copy was a separate database, and the repair only copies back prices that differ. The first repair's 840 rows happened to be correct, because line prices are snapshots taken at order time and never change afterwards; with mutable data, repairing from the wrong point would have overwritten good values with old ones. The gate (the copy must contain PITBEFORE and not PITAFTER) failed both times, and the repair ran anyway. RTO for the drill was 12m 05s instead of about 3 minutes.
+Fix: cut T_bad to milliseconds (2026-12-13 17:17:36.867) and rebuild the restore. Full backup plus 6 logs, each with STOPAT, then RECOVERY, in 3 seconds. The copy passed the gate; the repair fixed the remaining row; verify showed 0 zero-price lines and no violations, with the order written after the mistake kept (RPO 0).
+Still to do: script the point-in-time restore:
+- Accept T_bad only as datetime (or take it from GETUTCDATE()).
+- Run each RESTORE as its own step, with sqlcmd -b so an error stops it.
+- Refuse WITH RECOVERY unless every log applied (check restorehistory).
+- Refuse the repair unless the gate passes.
+Lesson: a restore script that carries on after an error is worse than one that stops. It produces a database that looks restored and is at the wrong point in time. Check what was restored (restorehistory, a known row before and after the incident) before using the result. The gate only works if a failed gate stops the next step.
+In production: point-in-time restores scripted and rehearsed, with the time format in the runbook; sqlcmd -b (or a client that stops on error) for any multi-step restore; a "known row" probe, or the application's audit trail, to prove which point a restored copy represents; repairs done in a transaction from a copy that has passed its checks.
