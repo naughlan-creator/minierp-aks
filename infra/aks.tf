@@ -77,6 +77,17 @@ resource "azurerm_kubernetes_cluster" "main" {
   tags = local.tags
 
   depends_on = [azurerm_role_assignment.aks_network]
+
+  # Node OS / image upgrades only in this window. Otherwise AKS can replace every node
+  # the moment the cluster starts (breakage-log Issue 16).
+  maintenance_window_node_os {
+    frequency   = "Weekly"
+    interval    = 1
+    day_of_week = "Sunday"
+    start_time  = "22:00"
+    duration    = 4
+    utc_offset  = "+00:00"
+  }
 }
 
 # You, as cluster admin, via Entra ID.
