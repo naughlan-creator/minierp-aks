@@ -1,0 +1,59 @@
+NAME                                READY   STATUS      RESTARTS   AGE
+pod/api-78d49f59fc-5j4s6            1/1     Running     0          4h23m
+pod/api-78d49f59fc-kfp5f            1/1     Running     0          4h23m
+pod/backup-log-drill5-2xm8c         0/1     Completed   0          6m45s
+pod/sql-0                           1/1     Running     0          144m
+pod/sql-backup-log-29952900-bn2td   0/1     Completed   0          30m
+pod/sql-backup-log-29952915-h6jbw   0/1     Completed   0          15m
+pod/sql-backup-log-29952930-8jnx7   0/1     Completed   0          2s
+
+NAME          TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+service/api   ClusterIP   10.20.161.163   <none>        80/TCP     4d4h
+service/sql   ClusterIP   None            <none>        1433/TCP   4d4h
+
+NAME                  READY   UP-TO-DATE   AVAILABLE   AGE
+deployment.apps/api   2/2     2            2           4d4h
+
+NAME                             DESIRED   CURRENT   READY   AGE
+replicaset.apps/api-666cbf6b6d   0         0         0       5h20m
+replicaset.apps/api-75bb4c96df   0         0         0       4d4h
+replicaset.apps/api-78d49f59fc   2         2         2       4h26m
+
+NAME                   READY   AGE
+statefulset.apps/sql   1/1     4d4h
+
+NAME                               SCHEDULE       TIMEZONE        SUSPEND   ACTIVE   LAST SCHEDULE   AGE
+cronjob.batch/period-end           30 2 * * *     Europe/London   False     0        <none>          4d4h
+cronjob.batch/sql-backup-full      0 1 * * *      Etc/UTC         False     0        <none>          4d4h
+cronjob.batch/sql-backup-log       */15 * * * *   Etc/UTC         False     0        7s              4d4h
+cronjob.batch/sql-restore-verify   0 3 * * *      Etc/UTC         False     0        <none>          4d4h
+
+NAME                                STATUS     COMPLETIONS   DURATION   AGE
+job.batch/backup-log-drill5         Complete   1/1           4s         6m50s
+job.batch/migrate                   Complete   1/1           37s        4d4h
+job.batch/sql-backup-log-29952660   Failed     0/1           4h30m      4h30m
+job.batch/sql-backup-log-29952765   Failed     0/1           165m       165m
+job.batch/sql-backup-log-29952780   Failed     0/1           150m       150m
+job.batch/sql-backup-log-29952915   Complete   1/1           4s         15m
+job.batch/sql-backup-log-29952930   Complete   1/1           4s         7s
+
+NAME                               STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS               VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/data-sql-0   Bound    pvc-45c321e0-d6c7-41d3-aab7-4bf1bd2d06e8   16Gi       RWO            disk-premium-retain-data   <unset>                 144m
+persistentvolumeclaim/documents    Bound    pvc-52d5d6b3-d111-400a-92cc-911c8ed90914   10Gi       RWX            files-retain-data          <unset>                 4d4h
+
+NAME                           DATA   AGE
+configmap/kube-root-ca.crt     1      4d4h
+configmap/sql-backup-scripts   7      4d4h
+
+NAME                                                          TYPE                 DATA   AGE
+secret/azure-storage-account-fb1173ac079dc4825a9a6cf-secret   Opaque               2      4d4h
+secret/minierp-backup                                         Opaque               1      4d4h
+secret/minierp-sql                                            Opaque               1      4d4h
+secret/sh.helm.release.v1.minierp.v1                          helm.sh/release.v1   1      4d4h
+
+NAME                     AGE
+serviceaccount/default   4d4h
+serviceaccount/minierp   4d4h
+
+NAME                                                        AGE
+secretproviderclass.secrets-store.csi.x-k8s.io/minierp-kv   4d4h

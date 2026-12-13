@@ -1,0 +1,4 @@
+NAME                                       CAPACITY   ACCESS MODES   RECLAIM POLICY   STATUS     CLAIM                 STORAGECLASS               VOLUMEATTRIBUTESCLASS   REASON   AGE
+pvc-45c321e0-d6c7-41d3-aab7-4bf1bd2d06e8   16Gi       RWO            Retain           Bound      tenant-a/data-sql-0   disk-premium-retain-data   <unset>                          145m
+pvc-52d5d6b3-d111-400a-92cc-911c8ed90914   10Gi       RWX            Retain           Bound      tenant-a/documents    files-retain-data          <unset>                          4d4h
+pvc-b82aaae9-f5e6-42be-8b9c-36a1df1a9843   10Gi       RWX            Retain           Released   tenant-a/documents    files-retain               <unset>                          4d5h
