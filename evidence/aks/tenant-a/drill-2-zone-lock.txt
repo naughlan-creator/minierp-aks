@@ -1,0 +1,6 @@
+
+> Events:
+    Type     Reason            Age                From               Message
+    ----     ------            ----               ----               -------
+    Warning  FailedScheduling  57s (x2 over 87s)  default-scheduler  0/2 nodes are available: 1 Insufficient cpu, 1 Insufficient memory, 1 node(s) were unschedulable. no new claims to deallocate, preemption: 0/2 nodes are available: 1 No preemption victims found for incoming pod, 1 Preemption is not helpful for scheduling.
+

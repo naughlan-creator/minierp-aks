@@ -1,0 +1,127 @@
+# Destruction drills: tenant-a
+
+| # | What was destroyed | Recovery method | RTO (detect → verify MATCHES) | RPO (data lost) | Result | Evidence |
+|---|---|---|---|---|---|---|
+| 1 | `sql-0` pod and both API pods deleted | StatefulSet recreates `sql-0` on the same PVC/disk; Deployment recreates API pods | 2m 15s | 0 | MATCHES (same disk) | drill-1-before.json, drill-1-after.json |
+| 2 | Only node in the SQL disk's zone (uksouth-2) drained | Add a node pool pinned to zone 2 (`--zones 2`); restart API (manual) | 8m 59s | 0 | MATCHES (same disk) | drill-2-before.json, drill-2-zone-lock.txt, drill-2-after.json |
+| 3 | `sql-0` force-killed (SIGKILL) under write load | SQL crash recovery on restart (automatic) | ~30s (T0 → `sql-0` Ready) | 0: 128 acknowledged, 0 missing | ok=True, no new orphans | drill-3-before.json, drill-3-after.json, drill-3-sql-recovery.txt |
+| 4a | SQL PVC `data-sql-0` deleted (disk retained by `Retain`) | Rebind the retained PV: clear `claimRef` UID, scale StatefulSet 0 → 1 | 4m 01s | 0 | MATCHES (same PV/disk) | drill-4a-before.json, drill-4a-after.json |
+| 4b | SQL PVC, PV **and Azure disk** deleted | Layer 1: empty SQL instance, credential from backup job, restore `BACKUP TO URL` chain found by listing the container | ~5m 26s | 0 (probe order restored: a scheduled log backup ran after it) | Restored; baseline + probe order | drill-4bc-v2-before.json, drill-4b-v2-after.json |
+| 4c | SQL PVC, PV **and Azure disk** deleted | Layer 2 (AKS Backup) **FAILED**: vault said Completed, Velero PartiallyFailed, nothing restored. Fell back to Layer 1. | 29m 37s | 0 (Layer 1 fallback) | **Layer 2 failed**; Layer 1 fallback MATCHES | drill-4c-v2-velero-restore.txt, drill-4c-v2-after.json |
+| 5 | Whole tenant namespace | AKS Backup + RSV + Layer 1 | | | | |
+| 6 | (clone) tenant-a → new namespace | AKS Backup restore to new namespace | | n/a | | |
+| 7 | Bad UPDATE (logical corruption) | Point-in-time restore (STOPAT) | | | | |
+| + | One invoice file deleted | RSV single-file restore | | 0 | MATCHES | after-single-file-restore.json |
+
+## Drill details
+
+### Drill 1: SQL and API pods deleted (2026-12-13)
+
+| | |
+|---|---|
+| T0 (pods deleted) | 2026-12-13T12:41:27+02:00 |
+| T1 (verify MATCHES) | 2026-12-13T12:43:42+02:00 |
+| RTO | 2m 15s |
+| RPO | 0: verify MATCHES `drill-1-before.json` |
+| Disk | Same PV (`pvc-baf916ef-bbc1-4da5-b3bf-ad8359ed4de9`) bound to `data-sql-0` before and after |
+| Recovery | Automatic: StatefulSet and Deployment controllers recreated the pods; no manual steps apart from restarting the port-forward |
+| Surprises | None |
+| Evidence | `drill-1-before.json`, `drill-1-after.json` |
+
+### Drill 2: zone-2 node drained (2026-12-13)
+
+| | |
+|---|---|
+| T0 (drain started) | 2026-12-13T12:56:09+02:00 |
+| `sql-0` Ready on the `z2rescue` node | 2026-12-13T13:02:38+02:00 (T0 + 6m 29s) |
+| T1 (verify MATCHES, after API restart) | 2026-12-13T13:05:08+02:00 (T0 + 8m 59s) |
+| Back to normal layout | 2026-12-13T13:08:17+02:00 (T1 + 3m 09s: uncordon, rescue pool deleted, `sql-0` back on the original zone-2 node) |
+| RTO | 8m 59s. About 6m 30s was the pinned node pool being created; the remaining 2m 30s was the API restart and verify. |
+| RPO | 0: verify MATCHES `drill-2-before.json` |
+| Disk | Same PV; the disk stayed in uksouth-2 and was reattached to a node in that zone |
+| Symptom | `sql-0` Pending: `didn't match PersistentVolume's node affinity` (zone-3 node) and `unschedulable` (drained node). API pods moved to zone 3 and ran, but weren't ready (`/readyz` fails without SQL). |
+| Manual steps | 1. Diagnose from the pod events. 2. `az aks nodepool add --zones 2` (pinned rescue pool). 3. `kubectl rollout restart deployment api`: the API pods stayed not-ready after SQL returned (cached connection-pool failure, as in the 2026-12-13 incident). |
+| Surprises | The API needed a manual restart to recover after SQL came back. Its readiness doesn't recover by itself after a long SQL outage. |
+| Follow-ups | Make the API recover by itself, e.g. clear the SqlClient pool on failure or let the liveness probe restart it. `Premium_ZRS` for the SQL disk would turn this drill into an ordinary reschedule (decision 010 revisit). |
+| Evidence | `drill-2-before.json`, `drill-2-zone-lock.txt`, `drill-2-after.json` |
+
+### Drill 3: SQL killed mid-write (2026-12-13)
+
+| | |
+|---|---|
+| T0 (`kubectl delete pod sql-0 --grace-period=0 --force`) | 2026-12-13T13:27:28+02:00 |
+| `sql-0` Ready | 2026-12-13T13:27:58+02:00 (T0 + 30s) |
+| SQL recovery (errorlog, UTC) | `MiniErp` started 11:27:55.54; recovery complete 11:27:56.09 (about 0.5s for MiniErp) |
+| RTO | ~30s to `sql-0` Ready; writes resumed by themselves, no API restart needed |
+| RPO | 0: 128 orders acknowledged during the run, 0 missing afterwards |
+| Crash recovery | `MiniErp`: **101 transactions rolled forward, 0 rolled back**. Committed work whose data pages weren't yet on disk was redone from the log; nothing was in flight at the kill. `master`: 19 rolled forward, 0 rolled back. |
+| Integrity | verify `ok=True` (invariants hold); no new orphan documents, so no invoice was mid-write at the kill |
+| Backup chain | Unbroken: the next scheduled log backup succeeded at 11:30:02 UTC (`log/MiniErp_20261213T113001Z.trn`, first LSN 44:1192:1) |
+| Manual steps | None |
+| Surprises | 1. **First attempt invalid:** load SKU `SEED-001` was out of stock, so every order was rejected with 409 (business rule) and nothing was acknowledged. Fix: a dedicated `DRILL-001` item with 100k stock, a new baseline, and the loop now prints the response body. 2. During the first attempt's kill, the in-flight request hung for about 42s instead of failing fast (no client timeout). |
+| Evidence | `drill-3-before.json`, `drill-3-after.json`, `drill-3-sql-recovery.txt` |
+
+### Drill 4a: SQL PVC deleted, disk retained (2026-12-13)
+
+| | |
+|---|---|
+| T0 (StatefulSet scaled to 0, PVC deleted) | 2026-12-13T13:38:14+02:00 |
+| `sql-0` Ready on the rebound disk | 2026-12-13T13:41:09+02:00 (T0 + 2m 55s) |
+| T1 (verify MATCHES) | 2026-12-13T13:42:15+02:00 (T0 + 4m 01s) |
+| RTO | 4m 01s |
+| RPO | 0: verify MATCHES `drill-4a-before.json` |
+| What Retain did | After the PVC was deleted, the PV went to `Released` and the Azure disk stayed, `Unattached`. No data was deleted. |
+| Recovery | 1. JSON patch removed `claimRef.uid` and `claimRef.resourceVersion`, so the PV became `Available` and was reserved for `tenant-a/data-sql-0`. 2. Scaled the StatefulSet to 1. The new PVC bound to the **same PV** (`same=True`), and `MiniErp` was `ONLINE`. |
+| Race avoided | The StatefulSet was at 0 replicas before the PVC was deleted and stayed there until the PV was `Available`. Without that, the StatefulSet would have created a new PVC with an **empty disk**, the failure behind the invalid 4c run. |
+| Manual steps | Scale down, delete the PVC, patch the PV, scale up. No API restart needed. |
+| Surprises | None |
+| Evidence | `drill-4a-before.json`, `drill-4a-after.json` |
+
+### Drills 4b/4c shared setup (2026-12-13)
+
+| | |
+|---|---|
+| Baseline | `drill-4bc-v2-before.json` at 14:24:21+02:00 (532 orders) |
+| Layer 1 restore point | Log backup job `backup-log-4bc-v2`, 14:24:31–14:24:35 |
+| Layer 2 restore point | AKS Backup ad-hoc job 14:24:56–14:29:05 (Velero backup at 14:26:21: 426 items, 1 CSI snapshot of `data-sql-0`) |
+| RPO probe | Order `SO000576` (customer `RPOPROBE`), created after the AKS backup completed, about 14:29 |
+| Side effect | The **scheduled** log backup at 14:30:00 ran before the 4b T0, so it captured the probe. Layer 1's real restore point was therefore 14:30:04, not the setup backup. |
+
+### Drill 4b: SQL disk lost → Layer 1 restore (2026-12-13)
+
+| | |
+|---|---|
+| T0 (disk delete started, from the Azure activity log; the StatefulSet was scaled to 0 just before) | 2026-12-13T14:32:04+02:00 |
+| New empty disk created (StatefulSet scaled to 1) | 14:32:41 |
+| Credential job `cred-4b-v2` (fails by design, after creating the credential) | 14:33:44 |
+| T1 (verify after restore) | 2026-12-13T14:37:30+02:00 |
+| RTO | ~5m 26s (T0 = disk delete start) |
+| RPO | **0**: the probe `SO000576` was restored. The last log backup (14:30:04) came after the probe and before T0. |
+| Result | `ok=True`; 533 orders = the 532 from the baseline + the probe, so the fingerprint differs from the baseline by exactly the probe. The data is the state at the last log backup, which is the correct Layer 1 result. |
+| Chain | Found by listing the blob container (`msdb` was lost with the disk): full `full/MiniErp_20261213T101059Z.bak` + every later log up to `14:30`. Application-consistent, so no crash recovery. |
+| Manual steps | Scale 0, delete PVC/PV/disk, scale 1, run credential job, list chain, build and run RESTORE |
+| Afterwards | New chain: `backup-full-after-4b-v2` at 14:38:17 (`full/MiniErp_20261213T123814Z.bak`) |
+| Surprises | The probe survived, because a scheduled log backup ran in the gap. It shows the real RPO is "time since the last log backup" (at most 15 minutes), not "time since a chosen restore point". |
+| Evidence | `drill-4bc-v2-before.json`, `drill-4b-v2-after.json` |
+
+### Drill 4c: SQL disk lost → Layer 2 (AKS Backup) restore: FAILED, recovered with Layer 1 (2026-12-13)
+
+| | |
+|---|---|
+| T0 (disk delete started, from the Azure activity log) | 2026-12-13T14:42:01+02:00 |
+| State at T0 | Equal to `drill-4b-v2-after.json` (533 orders, including the probe); no writes after 4b |
+| Restore validated | `validate-for-restore` passed (14:53:18) |
+| Restore triggered | Vault job started 14:53:06 (about 11 minutes after T0; the trigger step was missed at first) |
+| Vault job | **Restore: Completed**, 14:53:06–14:56:44 (3m 37s) |
+| Velero restore (in cluster) | `res.20fb580f-...`: **PartiallyFailed**, 1 error, 3 warnings, "6 of 6 items restored", 14:53:52–14:53:55. Config: namespace `tenant-a`, included resources `persistentvolumeclaims`, `persistentvolumes`, cluster resources on, `RestoreWithVolumeData`. |
+| Gate check | **No `data-sql-0` PVC, no PV, no new disk in either RG.** The StatefulSet stayed at 0, so no empty disk was created and SQL wasn't started on one. |
+| Decision | Time limit reached; stopped debugging Layer 2 and recovered with Layer 1 |
+| Fallback | Empty disk 15:05:21 → credential job `cred-4c-v2` 15:05:38 → `RESTORE DATABASE` from `full/MiniErp_20261213T123814Z.bak` (0 logs after it) 15:10:41–15:10:44 (about 3s) → API ready **by itself** at 15:11:23 |
+| T1 (verify MATCHES `drill-4b-v2-after.json`) | 2026-12-13T15:11:38+02:00 |
+| RTO | **29m 37s**: ~11m before the restore was triggered (missed step), ~4m vault job, ~9m to discover nothing was restored and decide, ~6m Layer 1 fallback |
+| RPO | **0**: `MATCHES`; the probe `SO000576` is present |
+| Layer 2 result | **Failed.** Likely cause (not yet confirmed from the Velero logs): the type filter allowed only PVCs/PVs and **excluded the `VolumeSnapshot`/`VolumeSnapshotContent` objects** that link the PVC to its CSI snapshot. |
+| Key finding | **The vault reported `Completed` for a restore Velero reported as `PartiallyFailed`, which restored no volume.** Only the gate (PVC Bound, disk create option not `Empty`) caught it. Never trust a restore status; check the result. |
+| Afterwards | New chain: `backup-full-after-4c-v2` at 15:11:55 |
+| Follow-ups | 1. Rerun 4c **off the clock** with the snapshot types included (or a label selector instead of a type filter). 2. Read the Velero error text (restore logs). 3. Breakage log: see [Issue 15](../../../docs/breakage-log.md#issue-15-aks-backup-restore-reported-completed-but-restored-nothing). 4. Script the restore procedure, since the missed trigger alone cost about 11 minutes. |
+| Evidence | `drill-4c-v2-velero-restore.txt` (controller log + Restore object), `drill-4c-v2-after.json` |

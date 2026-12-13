@@ -1,0 +1,14 @@
+
+2026-12-13 11:27:52.71 spid14s     19 transactions rolled forward in database 'master' (1:0). This is an informational message only. No user action is required.
+2026-12-13 11:27:52.74 spid14s     0 transactions rolled back in database 'master' (1:0). This is an informational message only. No user action is required.
+2026-12-13 11:27:52.75 spid14s     Recovery is writing a checkpoint in database 'master' (1). This is an informational message only. No user action is required.
+2026-12-13 11:27:55.54 spid42s     Starting up database 'MiniErp'.
+2026-12-13 11:27:55.65 spid42s     Parallel redo is started for database 'MiniErp' with worker pool size [1].
+2026-12-13 11:27:55.69 spid42s     101 transactions rolled forward in database 'MiniErp' (5:0). This is an informational message only. No user action is required.
+2026-12-13 11:27:55.73 spid14s     Recovery is writing a checkpoint in database 'msdb' (4). This is an informational message only. No user action is required.
+2026-12-13 11:27:55.85 spid14s     0 transactions rolled back in database 'MiniErp' (5:0). This is an informational message only. No user action is required.
+2026-12-13 11:27:55.85 spid14s     Recovery is writing a checkpoint in database 'MiniErp' (5). This is an informational message only. No user action is required.
+2026-12-13 11:27:55.89 spid14s     Parallel redo is shutdown for database 'MiniErp' with worker pool size [1].
+2026-12-13 11:27:56.09 spid14s     Recovery is complete. This is an informational message only. No user action is required.
+2026-12-13 11:30:02.01 Backup      Log was backed up. Database: MiniErp, creation date(time): 2026/12/13(10:09:24), first LSN: 44:1192:1, last LSN: 44:2920:1, number of dump devices: 1, device information: (FILE=1, TYPE=URL: {'https://stminierpbk25rw2.blob.core.windows.net/tenant-a/log/MiniErp_20261213T113001Z.trn'}). This is an informational message only. No user action is required.
+

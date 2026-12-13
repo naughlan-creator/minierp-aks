@@ -1,0 +1,78 @@
+
+{"level":"info","ts":"2026-12-13T12:53:18Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:20","msg":"Starting ValidateForRestore for dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:18Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:26","msg":"reconciled azurebackup object namespace: dataprotection-microsoft, name: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:18Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:27","msg":"target velero object namespace: dataprotection-microsoft, name: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:18Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:65","msg":"Source datastore is operationalstore, hence validating BSL and waiting for backup to sync","key":"dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:18Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:144","msg":"Creating velero validateforRestore: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","key":"dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:193","msg":"Tracked velero object namespace: dataprotection-microsoft, name: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","key":"dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:197","msg":"Track Velero validateforrestore status: {\"phase\":\"Completed\"}","key":"dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:20","msg":"Starting ValidateForRestore for dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:26","msg":"reconciled azurebackup object namespace: dataprotection-microsoft, name: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:27","msg":"target velero object namespace: dataprotection-microsoft, name: vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059"}
+{"level":"info","ts":"2026-12-13T12:53:23Z","logger":"controllers.ValidateForRestore","caller":"veleroplugin/validateforrestore.go:304","msg":"ValidateForRestore dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059 is in terminal state Completed","key":"dataprotection-microsoft/vres.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253187121059","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:52Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:20","msg":"Starting Restore for dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:53:52Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:27","msg":"reconciled azurebackup object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:53:52Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:28","msg":"target velero object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:53:52Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:152","msg":"Creating velero Restore: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","key":"dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:57Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:197","msg":"Tracked velero object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","key":"dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:57Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:201","msg":"Track velero restore status: {\"phase\":\"PartiallyFailed\",\"warnings\":3,\"errors\":1,\"startTimestamp\":\"2026-12-13T12:53:52Z\",\"completionTimestamp\":\"2026-12-13T12:53:55Z\",\"progress\":{\"totalItems\":6,\"itemsRestored\":6},\"hookStatus\":{}}","key":"dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:53:57Z","logger":"controllers.Backup","caller":"veleroplugin/common_helper.go:94","msg":"Entering DownloadRequest for key dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316, target RestoreResults "}
+{"level":"info","ts":"2026-12-13T12:53:57Z","logger":"controllers.Backup","caller":"veleroplugin/common_helper.go:107","msg":"Creating DownloadRequest with name res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316-restoreresults-46921953-931b-4fcf-92e3-7bbeec0dd92c and namespace dataprotection-microsoft"}
+{"level":"info","ts":"2026-12-13T12:54:02Z","logger":"controllers.Backup","caller":"veleroplugin/common_helper.go:130","msg":"DownloadRequest res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316-restoreresults-46921953-931b-4fcf-92e3-7bbeec0dd92c has been completed"}
+{"level":"info","ts":"2026-12-13T12:54:02Z","logger":"controllers.Backup","caller":"veleroplugin/store.go:25","msg":"Entering Put method for prefix res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316-backupresult"}
+{"level":"info","ts":"2026-12-13T12:54:02Z","logger":"controllers.Backup","caller":"veleroplugin/store.go:36","msg":"Creating configmap res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316-backupresult-e75d9d15-1ccc-4c30-95ca-1190e4ac551e"}
+{"level":"info","ts":"2026-12-13T12:54:07Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:20","msg":"Starting Restore for dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:07Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:27","msg":"reconciled azurebackup object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:07Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:28","msg":"target velero object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:07Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:339","msg":"Restore dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316 is in terminal state PartiallyFailed","key":"dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+{"level":"info","ts":"2026-12-13T12:54:12Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:20","msg":"Starting Restore for dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:12Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:27","msg":"reconciled azurebackup object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:12Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:28","msg":"target velero object namespace: dataprotection-microsoft, name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316"}
+{"level":"info","ts":"2026-12-13T12:54:12Z","logger":"controllers.Restore","caller":"veleroplugin/restore.go:339","msg":"Restore dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316 is in terminal state PartiallyFailed","key":"dataprotection-microsoft/res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316","TaskID":"20fb580f-f6f4-11f1-8667-f44eb46c92a8","RequestID":"99264dec-ed36-444d-a745-1842125d2393"}
+
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  creationTimestamp: "2026-12-13T12:53:52Z"
+  finalizers:
+  - restores.velero.io/external-resources-finalizer
+  generation: 6
+  name: res.20fb580f-f6f4-11f1-8667-f44eb46c92a8.202612131253474507316
+  namespace: dataprotection-microsoft
+  resourceVersion: "258155"
+  uid: 2d034a77-757a-44bd-8643-2b45893a01d9
+spec:
+  backupName: bkp.317e894a-f6f0-11f1-9c29-f44eb46c92a8.202612131226167749839
+  excludedNamespaces:
+  - gatekeeper-system
+  excludedResources:
+  - namespaces
+  - nodes
+  - events
+  - events.events.k8s.io
+  - backups.velero.io
+  - restores.velero.io
+  - resticrepositories.velero.io
+  - csinodes.storage.k8s.io
+  - volumeattachments.storage.k8s.io
+  - backuprepositories.velero.io
+  existingResourcePolicy: none
+  hooks: {}
+  includeClusterResources: true
+  includedNamespaces:
+  - tenant-a
+  includedResources:
+  - persistentvolumeclaims
+  - persistentvolumes
+  itemOperationTimeout: 10m0s
+  restorePVs: true
+status:
+  completionTimestamp: "2026-12-13T12:53:55Z"
+  errors: 1
+  hookStatus: {}
+  phase: PartiallyFailed
+  progress:
+    itemsRestored: 6
+    totalItems: 6
+  startTimestamp: "2026-12-13T12:53:52Z"
+  warnings: 3
