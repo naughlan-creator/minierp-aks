@@ -137,7 +137,7 @@ Possible problems on this first apply:
 | AKS Backup policy rejected (start time) | The start date in `backup_repeating_time_intervals` is in the past | Set it to tomorrow's date in `infra/aks-backup.tf`, then apply again |
 | `AvailabilityZoneNotSupported` / `InsufficientVCPUQuota` | Region capacity or quota changed | See breakage-log Issues 5 and 7 |
 
-### 3. Cluster access and storage classes
+### 3. Cluster access, storage classes and priority classes
 
 ```powershell
 az aks get-credentials -g rg-minierp-dev -n aks-minierp-dev --overwrite-existing
@@ -147,6 +147,15 @@ kubelogin convert-kubeconfig -l azurecli
 ```
 ```powershell
 kubectl apply -f platform/storageclasses.yaml
+```
+
+The SQL pod names the `minierp-database` PriorityClass, so it has to exist **before** the chart is installed (step 7), or `sql-0` is rejected (breakage-log Issue 19):
+
+```powershell
+kubectl apply -f platform/priorityclasses.yaml
+```
+```powershell
+kubectl get priorityclass minierp-database
 ```
 
 ### 4. Secrets (generated outside Terraform, decisions 008 and 015)
