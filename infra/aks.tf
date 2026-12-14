@@ -96,3 +96,23 @@ resource "azurerm_role_assignment" "me_aks_admin" {
   role_definition_name = "Azure Kubernetes Service RBAC Cluster Admin"
   principal_id         = local.me
 }
+
+# Tenant workloads (SQL, API) run here, away from the system pool's add-ons.
+# One node per zone: each tenant's SQL disk is zonal, so its zone must always have a tenant node.
+# Tainted so only pods that tolerate workload=tenants (our chart's SQL and API) are scheduled here.
+resource "azurerm_kubernetes_cluster_node_pool" "tenants" {
+  name                  = "tenants"
+  kubernetes_cluster_id = azurerm_kubernetes_cluster.main.id
+  mode                  = "User"
+  vm_size               = var.node_vm_size
+  node_count            = length(var.zones) # one per zone
+  zones                 = var.zones
+  vnet_subnet_id        = azurerm_subnet.aks.id
+  os_disk_size_gb       = 64
+  node_taints           = ["workload=tenants:NoSchedule"]
+  tags                  = local.tags
+
+  upgrade_settings {
+    max_surge = "1"
+  }
+}

@@ -20,6 +20,7 @@ spec:
         minierp/tenant: {{ .Values.tenant }}
     spec:
       serviceAccountName: minierp
+      {{- include "minierp.tenantPool" . | nindent 6 }}
       {{- with .Values.sql.priorityClassName }}
       priorityClassName: {{ . }}
       {{- end }}

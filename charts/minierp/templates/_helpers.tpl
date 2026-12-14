@@ -51,3 +51,16 @@ capabilities:
 seccompProfile:
   type: RuntimeDefault
 {{- end }}
+
+{{/* Pin a pod to the tenant node pool: nodeSelector (must go there) + toleration (may go there). */}}
+{{- define "minierp.tenantPool" -}}
+{{- with .Values.tenantPool.name }}
+nodeSelector:
+  kubernetes.azure.com/agentpool: {{ . }}
+tolerations:
+  - key: workload
+    operator: Equal
+    value: {{ . }}
+    effect: NoSchedule
+{{- end }}
+{{- end }}

@@ -33,6 +33,7 @@ spec:
             matchLabels:
               {{- include "minierp.selectorLabels" . | nindent 14 }}
               app.kubernetes.io/component: api
+      {{- include "minierp.tenantPool" . | nindent 6 }}
       containers:
         - name: api
           image: {{ include "minierp.image" . }}

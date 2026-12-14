@@ -50,3 +50,6 @@ backup:
   logSchedule: "*/15 * * * *"
   restoreVerifySchedule: "0 3 * * *"
   timeZone: Etc/UTC
+
+tenantPool:
+  name: tenants   # AKS node pool for SQL and the API (tainted workload=<name>:NoSchedule); "" to run anywhere
