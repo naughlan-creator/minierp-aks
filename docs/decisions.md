@@ -25,7 +25,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 019 | Tenant data in a dedicated resource group, not the AKS node RG | Accepted |
 | 020 | Layer 2: Azure Backup for AKS (namespace objects + disk snapshots) | Accepted |
 | 021 | Documents shares protected by a Recovery Services vault, not AKS Backup | Accepted |
-| 022 | Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible | Accepted |
+| 022 | Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible | Accepted (dashboard and backup-alert routing added) |
 
 ---
 
@@ -261,16 +261,18 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   1. **Container Insights → Log Analytics** as the only telemetry pipeline, with a data collection rule in Terraform: 1-minute interval, tenant namespaces only, streams for pod/PV inventory, events, InsightsMetrics (PVC usage), Perf and ContainerLogV2.
   2. **Five log search alert rules** from one `for_each` map, each KQL query returning one row per problem with a `Tenant` column used as the alert dimension, so tenant-b gets per-tenant alerts without new rules: `backup-job-failed`, `full-backup-stale`, `pvc-over-80`, `pod-crash-looping`, `sql-not-ready` (5 bad minutes of the last 10, from pod status and readiness-probe events). One email action group; the address comes from `TF_VAR_alert_email` and is never committed.
   3. **Backup staleness is measured from the outcome, not the Job.** Blob write logs from the backup storage account (diagnostic setting → StorageBlobLogs) show when a `full/` backup file was last committed to each tenant's container (`PutBlockList`), compared against the list of tenants that should exist. Kubernetes data was tried first and was wrong: a successful full backup existed, but its Job pod had been cleaned up, so the backup looked missing.
-  4. **Defer** managed Prometheus, Managed Grafana and the SQL exporter sidecar.
+  4. **A per-tenant dashboard as an Azure Monitor workbook in Terraform** (`infra/dashboard.tf`): a Tenant dropdown filled from the namespaces, a time range picker, and seven panels (health now, backup files landed, SQL availability, disk usage, CPU, memory, warning events). The health panel uses the alert thresholds, so the dashboard and the alerts agree.
+  5. **Azure Backup's built-in alerts routed to the same action group** with an alert processing rule scoped to both vaults. These alerts are created by Azure with no action group, so without the rule a failed vault backup notified nobody.
+  6. **Defer** managed Prometheus, Managed Grafana and the SQL exporter sidecar.
 - **Consequences:**
-  - Every alert was triggered on purpose and fired (`evidence/aks/monitoring/alert-tests.md`). Measured detection delays: about 2–5 minutes for most, about 8 minutes for `sql-not-ready`, which can fire after a short outage has already ended.
+  - Every alert was triggered on purpose and fired (`evidence/aks/monitoring/alert-tests.md`). Measured detection delays: about 2–5 minutes for most, about 8 minutes for `sql-not-ready`, which can fire after a short outage has already ended; under a second for the vault's own backup alert. Resolution takes 15–45 minutes after recovery.
+  - While the cluster is stopped, the nightly AKS backup fails and emails every night. That's accurate, and acceptable noise for a lab.
   - The staleness alert works while the cluster is stopped (no backups really are happening), which Kubernetes-based alerts can't: with the cluster stopped they see no rows and stay silent.
   - Pod-level alerts depend on the agent: if Container Insights stops sending, they go quiet rather than fire.
   - Costs: a small per-rule charge, storage log ingestion, and container logs against the 1 GB/day cap (watch the Usage table).
 - **Alternatives considered:** Managed Prometheus + Managed Grafana (richer metrics and dashboards, but a monthly Grafana charge and extra agent pods on full nodes). Container Insights' recommended metric alerts (Prometheus-based, so they need managed Prometheus). Alerting on Job success for staleness (rejected: it depends on Job history being kept, and it's silent while the cluster is stopped).
 - **Revisit:**
-  - A "monitoring is alive" alert (no KubePodInventory rows for 15 minutes).
-  - A per-tenant workbook (dashboard) built from the same queries.
+  - A "monitoring is alive" alert (no KubePodInventory rows for 15 minutes). Left out deliberately for now: with a cluster that's stopped most of the time it would fire on every stop. In production, where the cluster always runs, it's essential, because without data every other pod-level alert is silent.
   - Faster SQL detection (shorter window, or alert on API readiness).
+  - Backup Jobs that wait for SQL or retry, so the first log backup after a cluster start doesn't fail and alert.
   - Managed Prometheus/Grafana when there's a node pool with headroom or a customer asks for dashboards.
-  - An action group for Azure Backup's built-in alerts, which currently fire with nobody notified.
