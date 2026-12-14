@@ -268,7 +268,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 - **Consequences:**
   - Every alert was triggered on purpose and fired (`evidence/aks/monitoring/alert-tests.md`). Measured detection delays: about 2–5 minutes for most, about 8 minutes for `sql-not-ready`, which can fire after a short outage has already ended; under a second for the vault's own backup alert. Resolution takes 15–45 minutes after recovery.
   - While the cluster is stopped, the nightly AKS backup fails and emails every night. That's accurate, and acceptable noise for a lab.
-  - Alerts exposed a false page: after a cluster start the first log backup ran before SQL was up and failed. Backup Jobs now wait up to 10 minutes for the database to be online (alert-tests finding 6), so the alert only fires for a real outage. Confirmation on the next cluster start is still pending.
+  - Alerts exposed a false page: after a cluster start the first log backup ran before SQL was up and failed. Backup Jobs now wait up to 10 minutes for the database to be online (alert-tests finding 6), so the alert only fires for a real outage. Confirmed on the next cluster start: the first log backup retried until SQL was online, then completed, and no alert fired.
   - The staleness alert works while the cluster is stopped (no backups really are happening), which Kubernetes-based alerts can't: with the cluster stopped they see no rows and stay silent.
   - Pod-level alerts depend on the agent: if Container Insights stops sending, they go quiet rather than fire.
   - Costs: a small per-rule charge, storage log ingestion, and container logs against the 1 GB/day cap (watch the Usage table).
