@@ -150,6 +150,27 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "tenant" {
     action_groups = [azurerm_monitor_action_group.ops.id]
   }
 
-  # StorageBlobLogs doesn't exist until the diagnostic setting has sent its first row.
+# StorageBlobLogs doesn't exist until the diagnostic setting has sent its first row.
   depends_on = [azurerm_monitor_diagnostic_setting.backup_blobs]
+}
+
+# Azure Backup's built-in alerts (job failures, critical operations) fire with no action group.
+# This rule attaches ours to every alert from the two vaults, so a failed backup emails someone.
+resource "azurerm_monitor_alert_processing_rule_action_group" "backup_vaults" {
+  name                 = "apr-backup-vaults-to-ops"
+  resource_group_name  = azurerm_resource_group.main.name
+  description          = "Route Azure Backup built-in alerts (AKS backup vault, files RSV) to ag-minierp-ops."
+  scopes               = [
+    azurerm_data_protection_backup_vault.main.id,
+    azurerm_recovery_services_vault.files.id,
+  ]
+  add_action_group_ids = [azurerm_monitor_action_group.ops.id]
+  tags                 = local.tags
+
+  condition {
+    monitor_service {
+      operator = "Equals"
+      values   = ["Azure Backup"]
+    }
+  }
 }

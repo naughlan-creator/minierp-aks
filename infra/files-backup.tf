@@ -7,6 +7,10 @@ resource "azurerm_recovery_services_vault" "files" {
   sku                 = "Standard"
   storage_mode_type   = "LocallyRedundant"
   tags                = local.tags
+  monitoring {
+    alerts_for_all_job_failures_enabled            = true # built-in Azure Monitor alert per failed job
+    alerts_for_critical_operation_failures_enabled = true # e.g. backup data deleted, soft delete disabled
+  }
 }
 
 resource "azurerm_backup_policy_file_share" "daily" {
