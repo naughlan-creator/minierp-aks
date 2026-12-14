@@ -135,3 +135,28 @@ Still to do: script the point-in-time restore:
 - Refuse the repair unless the gate passes.
 Lesson: a restore script that carries on after an error is worse than one that stops. It produces a database that looks restored and is at the wrong point in time. Check what was restored (restorehistory, a known row before and after the incident) before using the result. The gate only works if a failed gate stops the next step.
 In production: point-in-time restores scripted and rehearsed, with the time format in the runbook; sqlcmd -b (or a client that stops on error) for any multi-step restore; a "known row" probe, or the application's audit trail, to prove which point a restored copy represents; repairs done in a transaction from a copy that has passed its checks.
+
+## Issue 18: Container Insights enabled for days, collected nothing
+Symptom: on 2026-12-13, while designing alerts, every query on the Log Analytics workspace returned no rows. KubePodInventory, KubeEvents, InsightsMetrics and Perf were all empty, and `search *` over 7 days found nothing. The cluster had shown Container Insights as enabled since it was built on 12-09.
+What I checked:
+- The workspace answered queries (`print ok=1` returned a row), so access wasn't the problem.
+- The daily cap (1 GB) wasn't hit.
+- The agent pods (ama-logs DaemonSet and ama-logs-rs) were Running, with no errors in their logs.
+- The add-on config pointed at the right workspace, with useAADAuth = true.
+- No data collection rule existed anywhere in the subscription, and no data collection rule association existed on the cluster.
+Cause: with managed-identity authentication, the agent gets its instructions (what to collect, where to send it) from a data collection rule (DCR) associated with the cluster. `az aks enable-addons` creates that DCR and its association; Terraform's oms_agent block doesn't. So the agents ran, had nothing to do, and sent nothing.
+Impact: no monitoring data at all for the first five days, including drills 1–7. Nothing would have alerted. That includes the morning of 12-14, when SQL was Pending for about 25 minutes and log backups failed (Issue 19).
+Fix: a DCR (azurerm_monitor_data_collection_rule) with the Container Insights extension: streams ContainerLogV2, KubeEvents, KubePodInventory, KubePVInventory, InsightsMetrics and Perf; a 1-minute interval; only the tenant namespaces (var.monitored_namespaces), to stay under the daily cap. Plus its association with the cluster, which must be named exactly ContainerInsightsExtension. Data appeared within about 10 minutes of the apply.
+A related silent gap: once the alerts existed, the portal's Monitor → Alerts page failed with "Failed to get alerts". The Microsoft.AlertsManagement resource provider wasn't registered on the subscription. The alert rules (Microsoft.Insights) evaluated, fired and emailed all along; only the page that lists fired alerts depends on the second provider, and no resource of mine had registered it. Fixed with `az provider register -n Microsoft.AlertsManagement`; it also needs to be in the azurerm provider's registration list, so a rebuild doesn't lose it.
+Lesson: enabling monitoring isn't the same as having it. The only proof is querying the destination for recent data; green agent pods proved nothing. Same idea as Issue 15: a component reporting healthy while producing nothing.
+In production: a "monitoring is alive" check, e.g. an alert when KubePodInventory has no rows for a cluster for 15 minutes (with no data, every other alert is silent); provider registration in the landing zone; DCRs managed in code alongside the cluster.
+
+## Issue 19: SQL stuck Pending after cluster start (zone-2 node full)
+Symptom: on 2026-12-14 the cluster was started at 04:05 UTC. sql-0 stayed Pending ("1 Insufficient cpu, 1 Insufficient memory, 1 node(s) didn't match PersistentVolume's node affinity"), the API pods were 0/1 (readiness 503), and every log backup from 04:07 failed with "Login timeout expired … sql,1433".
+What I checked: the PV's node affinity (uksouth-2) and the nodes' zones; the zone-2 node's requested resources (1821m of 1900m CPU, not enough memory left for SQL's 3Gi); which pods were on it (both API replicas and cluster add-ons); the activity log (a user start, no upgrade).
+Cause: the same as the 12-13 incident. After a start, all pods are rescheduled at once. The SQL disk is zonal, so sql-0 can only run on the single zone-2 node, but the API pods and add-ons, which could run anywhere, got there first. The scheduler has no reason to prefer the pod with the zone constraint. It's now happened on 2 of the last 3 starts.
+Impact: tenant-a down for about 30 minutes after start (04:08 to about 04:40), and the log backups in that period failed, so the RPO window grew while it lasted. Found by accident while testing alert queries; the alerts didn't exist yet (Issue 18).
+Fix (manual): cordon the zone-2 node, delete the API pods (they rescheduled to zone 3), uncordon; sql-0 scheduled within a minute. Verify MATCHES, then a manual log backup.
+Still to do: a PriorityClass for SQL above the API, so the scheduler can evict an API pod to make room for SQL instead of leaving the database Pending. Revisit decision 010: Premium_ZRS for the SQL disk would remove the zone lock altogether.
+Lesson: on a small cluster with a zonal disk, the scheduling order after a restart decides whether the database comes back. "It worked last time" isn't a property of the system.
+In production: PriorityClasses (database above stateless services); capacity headroom per zone, or zone-redundant storage; an alert on the database not being ready (now in place, alert-sql-not-ready).
