@@ -62,3 +62,14 @@ variable "github_repo_id" {
   default     = "1486950316"
   description = "Immutable GitHub repo ID (gh api repos/OWNER/REPO --jq .id)"
 }
+
+variable "monitored_namespaces" {
+  description = "Namespaces Container Insights collects from. Add each tenant namespace here."
+  type        = list(string)
+  default     = ["tenant-a"]
+}
+
+variable "alert_email" {
+  description = "Where alerts are emailed. Set with TF_VAR_alert_email; never commit it."
+  type        = string
+}
