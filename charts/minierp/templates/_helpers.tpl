@@ -64,3 +64,12 @@ tolerations:
     effect: NoSchedule
 {{- end }}
 {{- end }}
+
+{{/* The documents StorageClass: the tenant's own when it has a storage account, else the shared one. */}}
+{{- define "minierp.documentsStorageClass" -}}
+{{- if .Values.documents.storageAccount -}}
+files-{{ .Values.tenant }}
+{{- else -}}
+{{ .Values.documents.storageClass }}
+{{- end -}}
+{{- end }}

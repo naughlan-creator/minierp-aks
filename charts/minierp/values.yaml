@@ -36,8 +36,14 @@ api:
       memory: 512Mi
 
 documents:
-  storageClass: files-retain-data
   size: 10Gi
+  # The tenant's own storage account, from terraform output tenant_documents (passed at deploy
+  # time, decision 013). When set, the chart creates StorageClass files-<tenant> pointing at it.
+  storageAccount: ""
+  resourceGroup: ""
+  share: documents
+  # Used only when storageAccount is empty: the shared class whose account the CSI driver picks.
+  storageClass: files-retain-data
 
 periodEnd:
   schedule: "30 2 * * *"

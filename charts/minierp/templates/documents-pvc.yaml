@@ -8,7 +8,7 @@ metadata:
     "helm.sh/resource-policy": keep   # helm uninstall must never take the tenant's documents with it
 spec:
   accessModes: ["ReadWriteMany"]      # several API pods (and the batch job) mount it at once
-  storageClassName: {{ .Values.documents.storageClass }}
+  storageClassName: {{ include "minierp.documentsStorageClass" . }}
   resources:
     requests:
       storage: {{ .Values.documents.size }}

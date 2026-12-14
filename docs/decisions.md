@@ -24,9 +24,10 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 018 | Nightly restore-verify into a throwaway SQL instance | Accepted |
 | 019 | Tenant data in a dedicated resource group, not the AKS node RG | Accepted |
 | 020 | Layer 2: Azure Backup for AKS (namespace objects + disk snapshots) | Accepted (scope widened by 023) |
-| 021 | Documents shares protected by a Recovery Services vault, not AKS Backup | Accepted |
+| 021 | Documents shares protected by a Recovery Services vault, not AKS Backup | Accepted (open issue resolved by 024) |
 | 022 | Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible | Accepted (dashboard and backup-alert routing added) |
 | 023 | AKS Backup covers every namespace except the platform ones (exclude list), so onboarding never edits the backup instance | Accepted |
+| 024 | Per-tenant documents storage account and share in Terraform, used through a per-tenant StorageClass | Accepted |
 
 ---
 
@@ -244,7 +245,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 - **Decision:** A Recovery Services vault and a file share policy (daily 02:30 UTC, kept 14 days) in Terraform. Each tenant's share is enrolled by a script that reads the storage account and share names from the PV's `volumeHandle` (`resourceGroup#account#share#...`), because the CSI driver chose those names. That script will become a step in tenant onboarding. Soft delete on the vault is mandatory (Azure "secure by default") and stays on.
 - **Consequences:** Single-file restore works and is proven: an invoice file was deleted, `verify` reported it missing, the file was restored from a recovery point to its original location, and `verify` matched the baseline again (stored SHA-256 identical). Share snapshots live in the documents storage account in the data RG, so they survive cluster deletion. Costs: a second backup system to run and monitor. Mandatory soft delete means a vault whose items were deleted can't be removed for 14 days, so routine `terraform destroy` must leave the vault alone (teardown runbook: `terraform state rm` the vault and policy, or keep the vault in a long-lived stack).
 - **Alternatives considered:** Enable Azure Files in AKS Backup through the portal (one system, but configured outside Terraform and limited to 30 days). A statically provisioned share created by Terraform and protected there (fully in code, but needs a documents migration, and the kubelet identity would need the account key, which any pod can reach through the node's metadata endpoint).
-- **Open issue:** the CSI driver reuses one storage account for every share created from the same StorageClass, so another tenant's documents would land in tenant-a's storage account. Per-tenant isolation needs a storage account per tenant.
+- **Open issue (resolved by decision 024):** the CSI driver reuses one storage account for every share created from the same StorageClass, so another tenant's documents would land in tenant-a's storage account. Per-tenant isolation needs a storage account per tenant.
 - **Revisit:** Tenant onboarding: per-tenant storage account and automatic share enrolment. Move both backup vaults into the long-lived Terraform stack.
 
 ## 022: Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible
@@ -299,3 +300,31 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - Add `lifecycle { prevent_destroy = true }` to the backup instance, so a plan that would replace it fails instead of deleting recovery points.
   - Production: soft delete on the vault, so a replaced instance's recovery points stay recoverable for the soft-delete period.
   - Decide the platform add-on namespaces before installing any, so the exclude list changes at most once more.
+
+## 024: Per-tenant documents storage account and share in Terraform, used through a per-tenant StorageClass
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Context:** Decision 021's open issue: with one shared StorageClass (`files-retain-data`), the Azure Files CSI driver creates one storage account and reuses it for every share from that class. tenant-b's documents would have landed in tenant-a's account, and one account key would have opened both tenants' files. The share was also enrolled in the Recovery Services vault by a script, because only the driver knew its name. A StorageClass can name an existing account (`storageAccount`) and share (`shareName`), but the account name can't be templated per namespace, so isolation needs one StorageClass per tenant.
+- **Decision:**
+  - **Terraform** (`infra/documents.tf`, `for_each` over `var.tenants`): per tenant, a storage account `stdoc<id><suffix>` in `rg-minierp-dev-data` (Standard ZRS, TLS 1.2, no public blob access, 14-day share soft delete), a share `documents` (10 GiB), and the account's registration and the share's protection in the Recovery Services vault with the daily policy. Output `tenant_documents` gives the chart the account and resource group.
+  - **Chart:** when `documents.storageAccount` is set, it renders StorageClass `files-<tenant>` (`storageAccount`, `resourceGroup`, `shareName: documents`, Retain, `resource-policy: keep`), and the `documents` PVC uses it. With the value empty, the chart renders exactly as before.
+  - **Dynamic provisioning is kept**, even though the share already exists: the CSI controller reads the account key with the cluster identity (Contributor on the data RG) and stores it as a Secret in the PVC's namespace. The kubelet identity never needs the key (decision 021's reason for rejecting static provisioning).
+  - Tenant names are limited to `tenant-` + 1 to 10 lowercase letters/digits, so the account name fits in 24 characters.
+  - **tenant-a migrated** to the new pattern, so every tenant follows it. The PVC's `storageClassName` can't be changed, so the migration was: baseline, API scaled to 0, server-side copy of the old share to the new one, delete the PVC (its Retain PV keeps the old share), `helm upgrade` with the new values, verify against the baseline.
+- **Consequences:**
+  - The cutover cost tenant-a under 14 minutes of downtime. `verify` fingerprints before and after are identical. The driver accepted the existing share (PV volume handle `rg-minierp-dev-data#stdoca25rw2#documents#…`), and `terraform plan` showed no drift on the share afterwards. Evidence: [documents-cutover.md](../evidence/aks/tenant-a/documents-cutover.md).
+  - Each tenant's mount key exists only as a Secret in its own namespace, and unlocks only its own account. Keeping other tenants from reading that Secret is left to RBAC and NetworkPolicy work.
+  - Documents vault protection moves from a script into Terraform, so onboarding has one step fewer. Protection puts a `CanNotDelete` lock on each tenant's account: teardown must stop protection and remove the lock first, and destroying the protected-share resource disables protection.
+  - A tenant release now creates a cluster-scoped object (its StorageClass). That's acceptable while one operator deploys every tenant.
+  - One storage account per tenant: a little more management overhead, and Azure's per-subscription limit on storage accounts caps tenants per subscription (far above this project's needs).
+  - Until it is cleaned up, the old share (`fb1173ac079dc4825a9a6cf/pvc-fc247fbc…`) is kept with its Released PV, vault protection and the old key Secret in `tenant-a`. It goes after the new share has a recovery point and a restore from it has been tested.
+- **Alternatives considered:**
+  - Let the driver create per-tenant accounts by giving each tenant's StorageClass different tags (`matchTags`). One step simpler, but the account name is random and unknown to Terraform, so vault enrolment would stay a script.
+  - Static provisioning (Terraform creates a PV pointing at the share): fully in code, but the mount key would have to be fetched by the kubelet identity or copied into a Secret by hand.
+  - The StorageClass created by Terraform's Kubernetes provider or by the onboarding script instead of the chart: cleaner ownership of cluster-scoped objects, but it adds a provider (or script step) for one object per tenant.
+  - Keep tenant-a on the driver-created account, and use the new pattern for new tenants only: no downtime, but two patterns to run and document.
+- **Revisit:**
+  - Mount with a managed identity instead of the account key (the driver supports SMB OAuth mounts), then turn off shared key access on each account.
+  - A private endpoint per account, with public network access disabled.
+  - Move StorageClass creation into the onboarding script if tenant deploys ever become self-service.

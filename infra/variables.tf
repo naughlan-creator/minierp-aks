@@ -69,8 +69,8 @@ variable "tenants" {
   description = "Tenant namespaces. Each gets an identity, federated credential, Key Vault secret access and a backup container, and is monitored (DCR, alerts, dashboard)."
 
   validation {
-    condition     = alltrue([for t in var.tenants : can(regex("^tenant-[a-z0-9]{1,20}$", t))])
-    error_message = "Tenant names must look like tenant-<lowercase letters/digits>, e.g. tenant-b."
+    condition     = alltrue([for t in var.tenants : can(regex("^tenant-[a-z0-9]{1,10}$", t))])
+    error_message = "Tenant names must look like tenant-<1 to 10 lowercase letters/digits>, e.g. tenant-b (the id becomes part of a 24-character storage account name)."
   }
 }
 

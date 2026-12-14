@@ -88,11 +88,14 @@ $tag       = az acr repository show-tags --name $acrName --repository minierp --
 ```powershell
 $backupUrl = (terraform -chdir=infra output -raw backup_blob_endpoint) + 'tenant-a'
 ```
+```powershell
+$docs      = (terraform -chdir=infra output -json tenant_documents | ConvertFrom-Json).'tenant-a'
+```
 
 Check none are empty:
 
 ```powershell
-"clientId=$clientId | kv=$kv | tenantId=$tenantId | acr=$acr | tag=$tag | backupUrl=$backupUrl"
+"clientId=$clientId | kv=$kv | tenantId=$tenantId | acr=$acr | tag=$tag | backupUrl=$backupUrl | docsAccount=$($docs.storage_account) | docsRg=$($docs.resource_group)"
 ```
 
 Ready.
@@ -248,10 +251,12 @@ If the Trivy scan fails, see breakage-log Issue 12 and decision 017. If the push
 
 ### 7. Deploy tenant-a
 
-Set the seven variables from Option 1 step 5 and check none are empty. Then install. Installing is correct here, because the release is genuinely new:
+Set the variables from Option 1 step 5 and check none are empty. Then install. Installing is correct here, because the release is genuinely new.
+
+The two `documents.*` values matter: without them the chart falls back to the shared `files-retain-data` class, and tenant-a's documents would land in an account the CSI driver picks, not its own (decision 024).
 
 ```powershell
-helm upgrade --install minierp charts/minierp -n tenant-a --create-namespace -f tenants/values-tenant-a.yaml --set workloadIdentity.clientId=$clientId --set keyVault.name=$kv --set keyVault.tenantId=$tenantId --set image.repository=$acr/minierp --set image.tag=$tag --set backup.containerUrl=$backupUrl --timeout 10m
+helm upgrade --install minierp charts/minierp -n tenant-a --create-namespace -f tenants/values-tenant-a.yaml --set workloadIdentity.clientId=$clientId --set keyVault.name=$kv --set keyVault.tenantId=$tenantId --set image.repository=$acr/minierp --set image.tag=$tag --set backup.containerUrl=$backupUrl --set documents.storageAccount=$($docs.storage_account) --set documents.resourceGroup=$($docs.resource_group) --timeout 10m
 ```
 
 Wait for `sql-0`, both `api-...` pods (`1/1`) and `migrate-...` (`Completed`):
@@ -260,11 +265,16 @@ Wait for `sql-0`, both `api-...` pods (`1/1`) and `migrate-...` (`Completed`):
 kubectl get pods -n tenant-a -w
 ```
 
-Check both PVCs are bound and the data is in the data RG:
+Check both PVCs are bound and the data is in the data RG. `documents` must show class `files-tenant-a`:
 
 ```powershell
 kubectl get pvc -n tenant-a
 ```
+```powershell
+kubectl get pv (kubectl get pvc documents -n tenant-a -o jsonpath="{.spec.volumeName}") -o jsonpath="{.spec.csi.volumeHandle}"
+```
+
+The volume handle must be `rg-minierp-dev-data#<tenant-a documents account>#documents#…`.
 ```powershell
 az disk list -g rg-minierp-dev-data -o table
 ```
@@ -300,22 +310,18 @@ kubectl logs -n tenant-a job/restore-verify-manual-1 -c restore-verify -f
 
 Expect `RESTORE-VERIFY OK`.
 
-### 9. Enrol the documents share (decision 021)
+### 9. Documents share backup (decisions 021 and 024)
+
+Terraform already enrolled the share in the Recovery Services vault in step 2, so there's nothing to enrol by hand. Check it's protected:
 
 ```powershell
-$pv = kubectl get pvc documents -n tenant-a -o jsonpath='{.spec.volumeName}'
+az backup item list --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --query "[].{share:properties.friendlyName, container:properties.containerName, state:properties.protectionState}" -o table
 ```
+
+Expect share `documents` on the tenant-a documents account, `IRPending` until its first backup. To get that first recovery point now instead of at 02:30, after the seed has written invoice files:
+
 ```powershell
-$handle = kubectl get pv $pv -o jsonpath='{.spec.csi.volumeHandle}'
-```
-```powershell
-$parts = $handle.Split('#'); $docsAccount = $parts[1]; $docsShare = $parts[2]
-```
-```powershell
-az backup protection enable-for-azurefileshare --vault-name rsv-minierp-dev -g rg-minierp-dev --policy-name files-daily-14d --storage-account $docsAccount --azure-file-share $docsShare
-```
-```powershell
-az backup protection backup-now --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --workload-type AzureFileShare --container-name $docsAccount --item-name $docsShare --retain-until <dd-mm-yyyy, 14 days ahead>
+az backup protection backup-now --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --workload-type AzureFileShare --container-name $($docs.storage_account) --item-name documents --retain-until <dd-mm-yyyy, 14 days ahead>
 ```
 
 Ready: tenant-a running, all three backup layers in place, and a fresh baseline for the next task.

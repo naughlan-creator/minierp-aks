@@ -14,3 +14,13 @@ output "backup_blob_endpoint" { value = azurerm_storage_account.backups.primary_
 output "data_resource_group" { value = azurerm_resource_group.data.name }
 output "backup_vault_name" { value = azurerm_data_protection_backup_vault.main.name }
 output "files_backup_vault" { value = azurerm_recovery_services_vault.files.name }
+output "tenant_documents" {
+  description = "Per-tenant documents storage, passed to the chart at deploy time."
+  value = {
+    for t, sa in azurerm_storage_account.documents : t => {
+      storage_account = sa.name
+      resource_group  = sa.resource_group_name
+      share           = azurerm_storage_share.documents[t].name
+    }
+  }
+}

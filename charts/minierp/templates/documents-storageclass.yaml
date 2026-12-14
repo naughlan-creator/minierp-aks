@@ -1,0 +1,30 @@
+{{- if .Values.documents.storageAccount }}
+# The tenant's own documents StorageClass. It points the Azure Files CSI driver at the tenant's
+# Terraform-managed account and share, so no two tenants share an account or its key (decision 021).
+# The controller stores the account key as a Secret in this tenant's namespace only.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ include "minierp.documentsStorageClass" . }}
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/resource-policy": keep   # the retained PV refers to it; helm uninstall must leave it
+provisioner: file.csi.azure.com
+parameters:
+  resourceGroup: {{ required "documents.resourceGroup is required with documents.storageAccount" .Values.documents.resourceGroup }}
+  storageAccount: {{ .Values.documents.storageAccount }}
+  shareName: {{ .Values.documents.share }}
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+mountOptions:
+  - dir_mode=0770
+  - file_mode=0660
+  - uid=1654
+  - gid=1654
+  - mfsymlinks
+  - cache=strict
+  - nosharesock
+  - actimeo=30
+{{- end }}
