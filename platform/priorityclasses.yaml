@@ -1,0 +1,11 @@
+# Tenant databases may preempt (evict) stateless tenant pods when a node is full.
+# Needed because the SQL disk is zonal: sql-0 can only run on the node(s) in its disk's zone
+# (breakage-log Issue 19). Far below system-node-critical / system-cluster-critical (2,000,000,000+).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: minierp-database
+value: 100000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: "Tenant SQL Server: may evict priority-0 app pods to get scheduled."

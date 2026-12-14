@@ -20,6 +20,9 @@ spec:
         minierp/tenant: {{ .Values.tenant }}
     spec:
       serviceAccountName: minierp
+      {{- with .Values.sql.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       terminationGracePeriodSeconds: 60      # time for SQL to checkpoint and shut down cleanly
       securityContext:
         runAsUser: 10001                     # the mssql user inside the image

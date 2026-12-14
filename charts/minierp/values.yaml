@@ -19,6 +19,7 @@ sql:
       memory: 3Gi
     limits:
       memory: 3Gi
+  priorityClassName: minierp-database   # cluster-wide, from platform/priorityclasses.yaml; "" to disable
 
 image:
   repository: ""          # <acr>.azurecr.io/minierp, set at install time
