@@ -23,9 +23,10 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 017 | Apply OS security updates in the runtime image | Accepted |
 | 018 | Nightly restore-verify into a throwaway SQL instance | Accepted |
 | 019 | Tenant data in a dedicated resource group, not the AKS node RG | Accepted |
-| 020 | Layer 2: Azure Backup for AKS (namespace objects + disk snapshots) | Accepted |
+| 020 | Layer 2: Azure Backup for AKS (namespace objects + disk snapshots) | Accepted (scope widened by 023) |
 | 021 | Documents shares protected by a Recovery Services vault, not AKS Backup | Accepted |
 | 022 | Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible | Accepted (dashboard and backup-alert routing added) |
+| 023 | AKS Backup covers every namespace except the platform ones (exclude list), so onboarding never edits the backup instance | Accepted |
 
 ---
 
@@ -228,7 +229,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 ## 020: Layer 2: Azure Backup for AKS (namespace objects + disk snapshots)
 
 - **Date:** 2026-12-09
-- **Status:** Accepted
+- **Status:** Accepted. Scope changed from `tenant-a` only to an exclude list by decision 023.
 - **Context:** `BACKUP TO URL` (decision 014) covers only the database. Rebuilding a tenant also needs its Kubernetes objects (Deployments, Services, CronJobs, SecretProviderClass, PVC definitions) and its volumes, restorable together into the same or a new namespace or cluster.
 - **Decision:** Azure Backup for AKS, all in Terraform: a backup vault (system-assigned identity), the backup extension installed in the cluster, a trusted access role binding (`backup-operator`) so the vault reaches the API with no kubeconfig, a daily 02:00 UTC policy keeping Operational-tier snapshots for 7 days, and one backup instance covering namespace `tenant-a` with volume snapshots and cluster-scoped resources. Snapshots are written to `rg-minierp-dev-data` (decision 019). The extension has a **dedicated storage account** with Storage Account Contributor scoped to it, because it authenticates with the account key (see [breakage-log Issue 13](breakage-log.md#issue-13-aks-backup-instance-in-protectionerror-extension-cant-list-storage-keys)).
 - **Consequences:** The first backup (about 20 minutes) produced a restore point with a CSI snapshot of `data-sql-0`. The snapshot is **crash-consistent**, so Layer 1 stays the authoritative copy of the database; Layer 2 restores everything around it. The Azure Files documents volume was **skipped** (see decision 021). Limits: one backup instance per cluster per vault, so tenants share a policy; no Vault-tier copy, so no protection against snapshot deletion and no cross-region restore. A protected-instance fee applies per namespace.
@@ -276,3 +277,25 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - A "monitoring is alive" alert (no KubePodInventory rows for 15 minutes). Left out deliberately for now: with a cluster that's stopped most of the time it would fire on every stop. In production, where the cluster always runs, it's essential, because without data every other pod-level alert is silent.
   - Faster SQL detection (shorter window, or alert on API readiness).
   - Managed Prometheus/Grafana when there's a node pool with headroom or a customer asks for dashboards.
+
+## 023: AKS Backup covers every namespace except the platform ones (exclude list), so onboarding never edits the backup instance
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Context:** The AKS backup instance (decision 020) listed `included_namespaces = ["tenant-a"]`, so onboarding tenant-b would have meant editing it. In the azurerm provider (4.81.0) every field of `backup_datasource_parameters` is ForceNew, and the resource has no update function: any edit destroys and recreates the instance. The vault has soft delete off (lab setting), so destroying the instance also deletes its recovery points. With a tenant list in the instance, every onboarding would have wiped the Layer 2 history of every existing tenant.
+- **Decision:** Change the scope once, before tenant-b:
+  - `included_namespaces = []` and `excluded_namespaces` = the platform namespaces (`kube-system`, `kube-public`, `kube-node-lease`, `default`, `dataprotection-microsoft`). Every other namespace is backed up, so a new tenant is covered as soon as its namespace exists, and onboarding never touches the vault.
+  - Before replacing the instance, take a fresh Layer 1 full backup, so the database has a recent restore point while Layer 2 is empty.
+  - Verify the new instance with a backup run on demand: the job completes, a recovery point exists, and a disk snapshot of tenant-a's SQL volume was taken.
+- **Consequences:**
+  - One-time loss of the 8 Layer 2 recovery points (2026-12-09 to 2026-12-14). The gap was covered by a Layer 1 full backup at 12:13 UTC, with log backups every 15 minutes after it. The new instance's first recovery point was at 14:42 UTC, with a snapshot of `data-sql-0`'s disk ([evidence](../evidence/aks/aks-backup/instance-replacement.md)).
+  - Any namespace that isn't on the exclude list is backed up and charged as a protected namespace, including test namespaces and future platform add-ons (ingress controller, cert-manager). Adding one to the exclude list is itself ForceNew, so it costs the recovery points again.
+  - All tenants still share one policy (daily, 7 days). One backup instance per cluster per vault is an Azure limit, so per-tenant policies would need a vault per tenant.
+- **Alternatives considered:**
+  - Keep a tenant list and add each tenant to it (rejected: every onboarding deletes every tenant's Layer 2 history).
+  - Label selectors (`label_selectors`), so the instance never names a tenant (rejected for now: they select resources, not namespaces, and any object without the label, such as a hook-created Job or a PVC from a volume claim template, would silently be left out of the backup).
+  - A vault per tenant (per-tenant policies and isolation, but another vault, role set and trusted access binding per tenant, and more onboarding steps).
+- **Revisit:**
+  - Add `lifecycle { prevent_destroy = true }` to the backup instance, so a plan that would replace it fails instead of deleting recovery points.
+  - Production: soft delete on the vault, so a replaced instance's recovery points stay recoverable for the soft-delete period.
+  - Decide the platform add-on namespaces before installing any, so the exclude list changes at most once more.

@@ -105,8 +105,11 @@ resource "azurerm_data_protection_backup_instance_kubernetes_cluster" "tenants" 
   backup_policy_id             = azurerm_data_protection_backup_policy_kubernetes_cluster.daily.id
 
   backup_datasource_parameters {
-    included_namespaces              = ["tenant-a"]
-    excluded_namespaces              = []
+    # Every namespace except the platform ones: a new tenant is covered automatically, and onboarding
+    # never edits this block. Every field here is ForceNew, so any edit replaces the instance and
+    # DELETES its recovery points (soft delete is off on this vault).
+    included_namespaces              = []
+    excluded_namespaces              = ["kube-system", "kube-public", "kube-node-lease", "default", "dataprotection-microsoft"]
     included_resource_types          = []
     excluded_resource_types          = []
     label_selectors                  = []
