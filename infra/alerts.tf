@@ -25,7 +25,7 @@ resource "azurerm_monitor_diagnostic_setting" "backup_blobs" {
 
 locals {
   # Every query returns one row per problem, with a Tenant column used to split alerts per tenant.
-  tenant_list = "let tenants = print t = dynamic(${jsonencode(var.monitored_namespaces)}) | mv-expand Tenant = t to typeof(string) | project Tenant;"
+  tenant_list = "let tenants = print t = dynamic(${jsonencode(local.tenants)}) | mv-expand Tenant = t to typeof(string) | project Tenant;"
 
   alerts = {
     backup-job-failed = {

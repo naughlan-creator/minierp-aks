@@ -68,7 +68,7 @@ Expect **MATCHES**. If it differs, check whether a legitimate write (for example
 **5. Set the deploy variables** (only needed if you'll run Helm):
 
 ```powershell
-$clientId  = terraform -chdir=infra output -raw tenant_a_client_id
+$clientId = (terraform -chdir=infra output -json tenant_client_ids | ConvertFrom-Json).'tenant-a'
 ```
 ```powershell
 $kv        = terraform -chdir=infra output -raw key_vault_name

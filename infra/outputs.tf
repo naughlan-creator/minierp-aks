@@ -9,7 +9,7 @@ output "acr_name"           { value = azurerm_container_registry.main.name }
 output "github_client_id"   { value = azurerm_user_assigned_identity.github.client_id }
 output "azure_tenant_id"    { value = data.azurerm_client_config.current.tenant_id }
 output "azure_subscription" { value = data.azurerm_subscription.current.subscription_id }
-output "tenant_a_client_id" { value = azurerm_user_assigned_identity.tenant_a.client_id }
+output "tenant_client_ids" { value = { for t, id in azurerm_user_assigned_identity.tenant : t => id.client_id } }
 output "backup_blob_endpoint" { value = azurerm_storage_account.backups.primary_blob_endpoint }
 output "data_resource_group" { value = azurerm_resource_group.data.name }
 output "backup_vault_name" { value = azurerm_data_protection_backup_vault.main.name }

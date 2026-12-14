@@ -50,7 +50,7 @@ resource "azurerm_monitor_data_collection_rule" "container_insights" {
         dataCollectionSettings = {
           interval               = "1m"
           namespaceFilteringMode = "Include"
-          namespaces             = var.monitored_namespaces
+          namespaces             = local.tenants
           enableContainerLogV2   = true
         }
       })

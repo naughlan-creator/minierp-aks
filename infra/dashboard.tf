@@ -45,7 +45,7 @@ resource "azurerm_application_insights_workbook" "tenants" {
               type        = 2 # dropdown
               isRequired  = true
               query       = "KubePodInventory | where Namespace startswith 'tenant-' | distinct Namespace | order by Namespace asc"
-              value       = var.monitored_namespaces[0]
+              value       = local.tenants[0]
               timeContext = { durationMs = 604800000 } # tenants seen in the last 7 days
             }),
             {

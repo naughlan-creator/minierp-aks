@@ -63,10 +63,15 @@ variable "github_repo_id" {
   description = "Immutable GitHub repo ID (gh api repos/OWNER/REPO --jq .id)"
 }
 
-variable "monitored_namespaces" {
-  description = "Namespaces Container Insights collects from. Add each tenant namespace here."
-  type        = list(string)
+variable "tenants" {
+  type        = set(string)
   default     = ["tenant-a"]
+  description = "Tenant namespaces. Each gets an identity, federated credential, Key Vault secret access and a backup container, and is monitored (DCR, alerts, dashboard)."
+
+  validation {
+    condition     = alltrue([for t in var.tenants : can(regex("^tenant-[a-z0-9]{1,20}$", t))])
+    error_message = "Tenant names must look like tenant-<lowercase letters/digits>, e.g. tenant-b."
+  }
 }
 
 variable "alert_email" {
