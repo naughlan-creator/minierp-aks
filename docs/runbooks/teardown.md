@@ -39,39 +39,52 @@ Notes:
 Several Azure protections block a plain `terraform destroy`. They're there on purpose (decisions 019 and 021):
 
 - **Recovery Services vault:** soft delete is mandatory. Once its backup items are deleted, the vault can't be deleted for 14 days.
-- **Azure Backup lock:** Azure Backup places a delete lock on the storage account of a protected share.
-- **`rg-minierp-dev-data`:** contains resources Terraform didn't create (the CSI disk, the documents storage account, snapshots). The azurerm provider refuses to delete a resource group that isn't empty.
+- **Azure Backup lock:** Azure Backup places a `CanNotDelete` lock on the storage account of every protected share, including each tenant's `stdoc…` documents account.
+- **`rg-minierp-dev-data`:** contains resources Terraform didn't create (the CSI disk, AKS Backup snapshots). The azurerm provider refuses to delete a resource group that isn't empty.
 
-### 1. Stop protecting the documents share
+### 1. Stop protecting the documents shares
 
-Get the share name and its storage account:
-
-```powershell
-az backup item list --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --query "[].{share:properties.friendlyName, container:properties.containerName}" -o table
-```
-
-The storage account is the last `;`-separated part of the container name. Use single quotes (PowerShell treats `;` as a statement separator):
+Each tenant's documents share is protected by Terraform (decision 024). Let Terraform remove that protection and the accounts' vault registrations, and nothing else:
 
 ```powershell
-$docsShare = '<pvc-... share name>'
-```
-```powershell
-$docsAccount = '<storage account name>'
+terraform -chdir=infra plan -destroy -target=azurerm_backup_protected_file_share.documents -target=azurerm_backup_container_storage_account.documents -out tfplan
 ```
 
-Disable protection and delete the backup data. The items stay soft-deleted for 14 days, at no charge:
+**Read the plan:** it must list only `azurerm_backup_protected_file_share.documents[...]` and `azurerm_backup_container_storage_account.documents[...]`, one of each per tenant. Terraform warns that `-target` is for exceptional cases; that's expected here.
 
 ```powershell
-az backup protection disable --vault-name rsv-minierp-dev -g rg-minierp-dev --container-name $docsAccount --item-name $docsShare --backup-management-type AzureStorage --workload-type AzureFileShare --delete-backup-data true --yes
+terraform -chdir=infra apply tfplan
 ```
 
-Unregister the storage account from the vault:
+Destroying a protected share stops protection and deletes its backup data. The recovery points stay soft-deleted in the vault for 14 days, at no charge.
+
+Then check for anything the vault still protects that Terraform doesn't manage (for example a share enrolled by hand before decision 024):
 
 ```powershell
-az backup container unregister --vault-name rsv-minierp-dev -g rg-minierp-dev --container-name $docsAccount --backup-management-type AzureStorage --yes
+az backup item list --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --query "[].{share:properties.friendlyName, container:properties.containerName, state:properties.protectionState}" -o table
 ```
 
-### 2. Remove the backup lock (if any)
+Items already soft-deleted (from the Terraform step) are fine. For any other item, stop protection and delete its data. The query below skips the soft-deleted ones, and the storage account is the last `;`-separated part of the container name:
+
+```powershell
+$items = az backup item list --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --query "[?!properties.isScheduledForDeferredDelete]" -o json | ConvertFrom-Json
+```
+```powershell
+foreach ($i in $items) { az backup protection disable --vault-name rsv-minierp-dev -g rg-minierp-dev --container-name $i.properties.containerName.Split(';')[-1] --item-name $i.properties.friendlyName --backup-management-type AzureStorage --workload-type AzureFileShare --delete-backup-data true --yes }
+```
+
+Then unregister any storage account still registered with the vault:
+
+```powershell
+$containers = az backup container list --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --query "[].properties.friendlyName" -o tsv
+```
+```powershell
+foreach ($c in $containers) { az backup container unregister --vault-name rsv-minierp-dev -g rg-minierp-dev --container-name $c --backup-management-type AzureStorage --yes }
+```
+
+If an unregister fails, stop here and record the error in the breakage log before going on.
+
+### 2. Remove the backup locks
 
 ```powershell
 az lock list -g rg-minierp-dev-data -o table
@@ -85,7 +98,7 @@ az lock delete --ids (az lock list -g rg-minierp-dev-data --query "[].id" -o tsv
 
 ### 3. Delete the data resource group
 
-Removes the SQL disk, the documents storage account and share, and the AKS Backup snapshots. **Irreversible: tenant data is gone after this.**
+Removes the SQL disk, every tenant's documents storage account and share, and the AKS Backup snapshots. The next `terraform destroy` notices the documents accounts and shares are gone and drops them from state. **Irreversible: tenant data is gone after this.**
 
 ```powershell
 az group delete -n rg-minierp-dev-data --yes
