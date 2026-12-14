@@ -1,0 +1,5 @@
+tenant: tenant-b
+keyVault:
+  saPasswordSecret: tenant-b-mssql-sa-password
+backup:
+  sasSecret: tenant-b-backup-sas
