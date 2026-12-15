@@ -30,6 +30,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 024 | Per-tenant documents storage account and share in Terraform, used through a per-tenant StorageClass | Accepted |
 | 025 | Per-tenant NetworkPolicies in the chart: default deny, SQL reachable only in-namespace, public HTTPS only for the SQL pods | Accepted |
 | 026 | Tenant onboarding as one re-runnable script with two safety stops | Accepted |
+| 027 | Upgrades: pre-upgrade COPY_ONLY backup before migrations; every release's migrations are expand-only | Accepted |
 
 ---
 
@@ -404,3 +405,61 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - A matching `scripts/offboard-tenant.ps1`.
   - A third tenants node, or a bigger VM size, before the next tenant; the capacity check will say when.
   - Make the API's zone spread a hard rule (`DoNotSchedule`), or rebalance after a cluster start, so capacity and availability don't depend on where pods landed.
+
+## 027: Upgrades: a pre-upgrade COPY_ONLY backup before migrations; every release's migrations are expand-only
+
+- **Date:** 2026-12-15
+- **Status:** Accepted
+- **Context:** an upgrade changes two things with very different rollback costs:
+  - **The image** is in the Deployment. `helm rollback` restores it in seconds.
+  - **The schema** changes in the `migrate` hook, before the rollout, while the previous release is still serving. Nothing in Helm undoes it: `helm rollback` runs no hooks.
+
+  Three rehearsals on tenant-b ([runbook](runbooks/rollback.md), [evidence](../evidence/aks/rollback/)) measured what that means:
+  - A crash-looping image was harmless: 0 failed requests out of 184, and a 31 s `helm rollback`.
+  - A release whose second migration failed after the first (an in-place column rename) had committed broke the running v2 straight away. v2 returned 500s **while staying Ready**, because readiness only checks that its own last migration is present. Recovery needed a restore: 6 min 3 s of errors.
+  - The same rename done as expand/contract went v3 → v2 → v3 with 0 application errors and no restore.
+
+  Before this decision, the newest restorable point at upgrade time was up to 15 minutes old. It was also a chain to replay: last night's full backup plus up to 96 log backups.
+- **Decision:**
+  1. **A pre-upgrade backup hook** (`templates/pre-upgrade-backup.yaml`).
+     - A `pre-upgrade` Job at weight -10 runs before `migrate` at weight 0. It takes a **COPY_ONLY** full backup to `pre-upgrade/MiniErp_r<release revision>_<UTC>.bak`, then `RESTORE VERIFYONLY`.
+     - If the backup fails, the upgrade stops before any schema change.
+     - The Job reuses the backup CronJob's pod spec and its `sql-backup` component label, so the existing NetworkPolicies already allow it.
+     - Its scripts come from a **hook ConfigMap** (weight -20) rendered from the same `files/backup/*`. Helm runs pre-upgrade hooks before it updates the release's normal resources, so the release's own `sql-backup-scripts` ConfigMap would still hold the previous version's scripts.
+     - Not on install: there's no database yet.
+  2. **COPY_ONLY, and restore-verify ignores it.**
+     - A copy-only full doesn't reset the differential base and doesn't affect the routine chain.
+     - `latest-chain.sql` filters `is_copy_only = 0`, so restore-verify keeps proving the nightly full and 15-minute logs, not the last upgrade's backup.
+  3. **Every release's migrations are expand-only.**
+     - The release currently running must work on the new schema. That means nullable columns, new tables, and indexes and constraints that existing production data already satisfies.
+     - Renames, drops, type changes and tightening constraints go through **expand/contract**:
+       - The **expand** release adds the new structure, backfills it idempotently, writes both old and new, and reads new with old as a fallback.
+       - Once no tenant will roll back past it, a **contract** release backfills again (rows written by an older release during a rollback have only the old value), then drops the old structure.
+     - The API follows the same pattern, accepting and returning both field names until the contract release.
+  4. **Recovery follows the decision tree in [`runbooks/rollback.md`](runbooks/rollback.md).**
+     - If the previous release runs on the current schema: `helm rollback`.
+     - Otherwise, fix forward, or restore the pre-upgrade backup and roll back, accepting the loss of every write since that backup.
+     - Every upgrade is followed by `kubectl rollout status`, because without `--wait` (decision 012) Helm reported a crash-looping release as `Upgrade complete`.
+- **Consequences:**
+  - Every upgrade has a single-file restore point taken seconds before its migrations, named by the revision it belongs to. It costs about 6 s per upgrade at this database size. In rehearsal 2, the restore from it took 0.13 s.
+  - Because of the expand-only rule, `helm rollback` is the normal recovery for any release. A restore is only needed when the rule was broken or a migration failed halfway.
+  - Renames and removals take two releases and a waiting period, with duplicated data in between. The contract release moves the rollback boundary: after it, only the expand release, or newer, can run.
+  - Restoring the pre-upgrade backup loses every write between the backup and the scale-down, **including writes that kept working during the incident**, such as stock changes and invoices. The runbook makes that an explicit choice against fixing forward.
+  - After a restore, a normal (not copy-only) full backup must be taken. Log backups from during the incident don't continue from the restored database, and restore-verify needs a valid base.
+  - Pre-upgrade backups accumulate in `pre-upgrade/` with no clean-up of their own yet.
+  - Gaps found in the rehearsals, recorded in the runbook:
+    - Deleting a failed hook Job doesn't fail the upgrade: Helm waits for the full `--timeout`, and the revision stays `pending-upgrade` until then. `helm rollback` works anyway.
+    - Deleting the Job also deletes the only copy of the migration error, so the logs must be saved first.
+    - `backoffLimit: 6`, meant for SQL still starting, retries deterministic schema errors for about 10 minutes.
+- **Alternatives considered:**
+  - **Rely on the nightly full backup and the log chain:** no extra step, but the restore point is up to 15 minutes stale, and a point-in-time restore means replaying many files under pressure, which drill 7 showed is error-prone.
+  - **A normal (not copy-only) full backup in the hook:** it would become the differential base and restore-verify's base after every upgrade, mixing upgrade backups into the routine chain.
+  - **Take the backup inside the migrate Job:** one fewer Job, but the app image would need backup tooling and SAS access, and a failed backup would look like a failed migration.
+  - **`Down` migrations for rollback** (`dotnet ef database update <previous>`): they undo schema, not data. A `Down` for a dropped column can't bring its values back. They also don't exist for hand-written SQL steps, and they're run less often than the code they protect.
+  - **All migrations in one transaction:** a failure would leave nothing half-applied, but some DDL can't run in a user transaction. It also only fixes the failed-migration case, not a migration that succeeds and breaks the previous release (rehearsal 3).
+  - **Blue/green databases per release:** a clean switch-back, but double the storage and a data-sync problem, which is too heavy for one SQL instance per tenant.
+- **Revisit:**
+  - A retention rule for `pre-upgrade/`, for example a lifecycle policy deleting blobs older than 30 days, as long as that's longer than the rollback window.
+  - A shorter migrate `backoffLimit`, or a separate one for upgrades, so deterministic failures surface in seconds.
+  - A CI check that flags non-additive operations (`RenameColumn`, `DropColumn`, `AlterColumn`, new unique indexes) in new migrations for review.
+  - The contract release for `CustomerPoNumber`, once tenant-a has run v3 too.
