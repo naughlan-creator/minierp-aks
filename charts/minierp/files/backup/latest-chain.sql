@@ -6,6 +6,7 @@ WITH lastfull AS (
     JOIN msdb.dbo.backupmediafamily m ON m.media_set_id = b.media_set_id
     WHERE b.database_name = N'$(DB)'
       AND b.type = 'D'
+      AND b.is_copy_only = 0           -- pre-upgrade backups aren't part of the routine chain
       AND m.physical_device_name LIKE N'$(BACKUP_URL)/%'
     ORDER BY b.backup_finish_date DESC
 )

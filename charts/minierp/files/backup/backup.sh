@@ -1,8 +1,8 @@
 #!/bin/bash
-# Usage: backup.sh full|log
+# Usage: backup.sh full|log|pre-upgrade
 set -euo pipefail
 
-TYPE="${1:?usage: backup.sh full|log}"
+TYPE="${1:?usage: backup.sh full|log|pre-upgrade}"
 export DB="${DB:-MiniErp}"
 export TS="$(date -u +%Y%m%dT%H%M%SZ)"   # UTC timestamp in every file name: sortable, no clashes
 # -b: non-zero exit code on SQL errors, so the Job is marked Failed. Password comes from SQLCMDPASSWORD.

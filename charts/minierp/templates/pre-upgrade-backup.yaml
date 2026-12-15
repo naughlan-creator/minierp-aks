@@ -1,0 +1,79 @@
+# Pre-upgrade backup: a COPY_ONLY full backup before the migrate hook (weight 0) runs.
+# If it fails, the upgrade stops before any schema change. Not on install: there's no database yet.
+#
+# Hooks run before the release's normal resources are updated, so the scripts come from a hook
+# ConfigMap rendered from THIS chart version, not from the release's sql-backup-scripts ConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sql-backup-scripts-pre-upgrade
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-20"
+    "helm.sh/hook-delete-policy": before-hook-creation
+data:
+  {{- (.Files.Glob "files/backup/*").AsConfig | nindent 2 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sql-backup-pre-upgrade
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sql-backup
+  annotations:
+    "helm.sh/hook": pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": before-hook-creation   # keep the last run (and its logs) until the next one
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        {{- include "minierp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: sql-backup   # same NetworkPolicy access as the scheduled backups
+    spec:
+      restartPolicy: Never
+      serviceAccountName: minierp
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: backup
+          image: {{ .Values.sql.image }}
+          command: ["bash"]
+          args: ["/scripts/backup.sh", "pre-upgrade"]
+          env:
+            - name: DB
+              value: MiniErp
+            - name: REVISION
+              value: {{ .Release.Revision | quote }}
+            - name: BACKUP_URL
+              value: {{ required "backup.containerUrl is required" .Values.backup.containerUrl | quote }}
+            - name: SQLCMDPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: minierp-sql
+                  key: MSSQL_SA_PASSWORD
+            - name: BACKUP_SAS
+              valueFrom:
+                secretKeyRef:
+                  name: minierp-backup
+                  key: BACKUP_SAS
+          securityContext:
+            {{- include "minierp.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: kv
+              mountPath: /mnt/secrets
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: sql-backup-scripts-pre-upgrade
+        {{- include "minierp.kvVolume" . | nindent 8 }}
