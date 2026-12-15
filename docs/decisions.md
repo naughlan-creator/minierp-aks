@@ -31,6 +31,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 025 | Per-tenant NetworkPolicies in the chart: default deny, SQL reachable only in-namespace, public HTTPS only for the SQL pods | Accepted |
 | 026 | Tenant onboarding as one re-runnable script with two safety stops | Accepted |
 | 027 | Upgrades: pre-upgrade COPY_ONLY backup before migrations; every release's migrations are expand-only | Accepted |
+| 028 | Per-tenant ResourceQuota and LimitRange in the chart, sized for the worst case; every chart pod declares its own resources | Accepted |
 
 ---
 
@@ -463,3 +464,46 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - A shorter migrate `backoffLimit`, or a separate one for upgrades, so deterministic failures surface in seconds.
   - A CI check that flags non-additive operations (`RenameColumn`, `DropColumn`, `AlterColumn`, new unique indexes) in new migrations for review.
   - The contract release for `CustomerPoNumber`, once tenant-a has run v3 too.
+
+## 028: Per-tenant ResourceQuota and LimitRange in the chart, sized for the worst case; every chart pod declares its own resources
+
+- **Date:** 2026-12-15
+- **Status:** Accepted
+- **Context:** all tenants share the `tenants` node pool (two D2s_v5 nodes). Nothing limited what one namespace could reserve. A values-file mistake, a scaled-up API or a debug pod could take the pool, and the other tenant's SQL (3Gi request, zonal disk) would then have nowhere to reschedule after a node restart. The onboarding capacity check (decision 026) only checks the pool before a tenant is added; it says nothing about what a tenant does afterwards.
+
+  Five of the chart's pods declared no resources: the full and log backup CronJobs, `migrate`, `period-end`, and the pre-upgrade backup hook.
+- **Decision:**
+  1. The chart renders a **ResourceQuota** `tenant-quota` and a **LimitRange** `tenant-defaults` into each tenant namespace (`templates/resource-limits.yaml`, `quota.enabled`, values under `quota:`).
+  2. **The quota is sized for the worst case of everything the chart runs at once, plus headroom.** That worst case is SQL, the API with its rollout surge pod, restore-verify's scratch SQL, `migrate`, `period-end` and every backup Job: about 7Gi of requests and 9Gi of limits. The quota is:
+     - requests: 2 CPU, 8Gi memory
+     - limits: 10Gi memory
+     - 20 running pods
+     - 4 PVCs, 64Gi of storage
+     - **0 LoadBalancer and 0 NodePort Services**, so no values file can give a tenant a public IP.
+     - **No `limits.cpu`:** the chart sets no CPU limits on purpose, and a CPU-limit quota would force every pod to declare one.
+  3. **The LimitRange is the safety net, not the plan.**
+     - It gives a container that declares nothing a 64Mi/50m request and a 256Mi limit.
+     - It refuses any container over 3Gi, which is SQL's size.
+     - **Every pod the chart creates declares its own resources.** The app-image Jobs use `api.resources`; the sqlcmd-only Jobs use the new `backup.resources`.
+- **Consequences:**
+  - **Tested on both tenants** ([evidence](../evidence/aks/quota/quota-tests.md)):
+    - Scaling the API to 30 replicas stopped at 14 pods, with `exceeded quota: tenant-quota`.
+    - A bare pod got the defaults.
+    - A 4Gi container was refused.
+    - Hooks and scheduled log backups ran with their declared resources under the quota.
+  - **A memory quota refuses pods that declare no memory request.** Without explicit resources, the backup Jobs would have been created and their pods refused, so backups would have stopped silently until the backup alert fired. The next upgrade would also have failed at its first hook. Explicit resources make the quota safe to apply. The LimitRange covers what the chart doesn't control, such as debug pods or a future template that forgets resources.
+  - **Hooks see a new LimitRange or quota one upgrade late,** because pre-upgrade hooks run before Helm applies the release's normal resources. Any change that hooks depend on needs a second upgrade to be tested. (Decision 027's hook ConfigMap exists for the same reason.)
+  - **For the API, the limits budget runs out before the requests budget.** Its limit is twice its request, and the limits budget is only 1.25× the requests budget. A scale-up of the API stops on `limits.memory`.
+  - The quota caps what a tenant can **reserve**, not where its pods land or how much CPU it uses. Node placement is still the scheduler's job. The tenants pool must still be sized for the sum of all tenants' quotas, which it isn't: two tenants × 8Gi is more than the pool's allocatable memory. That's acceptable while real use is about 3.5Gi per tenant.
+  - Changing a tenant's ceiling is a values change (`quota.hard`) in `tenants/values-<tenant>.yaml`. Onboarding gets the quota automatically, because it's part of the chart.
+  - The nightly restore-verify, the largest pod at 2624Mi, hasn't run under the quota yet. The sizing allows for it; the next run confirms it.
+- **Alternatives considered:**
+  - **Quota and LimitRange in Terraform or the onboarding script:** kept apart from the workloads they have to fit. A chart change that adds a pod could exceed a quota defined somewhere else, and nobody would see it in review. In the chart, the sizing and the pods change in the same pull request.
+  - **A LimitRange only:** every container is bounded, but a tenant can still run any number of them.
+  - **Quota sized for steady state (about 4Gi):** tight, but restore-verify, an upgrade's surge pod and the hooks would be refused. The first nightly restore-verify would fail.
+  - **CPU limits plus a `limits.cpu` quota:** hard CPU isolation, but CPU throttling slows SQL and the API under bursts even when the node has spare CPU. The chart's choice is requests only, so spare CPU can be used.
+  - **Azure Policy or Gatekeeper requiring resources on every pod:** stronger, because it's cluster-wide and also covers non-chart workloads. It's another component to run; the LimitRange gives the same guarantee within tenant namespaces.
+- **Revisit:**
+  - Check the first restore-verify run under the quota.
+  - A pool sized for the sum of quotas, or a quota alert (used/hard over 80%) in the monitoring set, once more tenants are added.
+  - A "premium" tier with its own node pool (taints and tolerations) and a larger quota, for tenants who need real noisy-neighbour isolation.
