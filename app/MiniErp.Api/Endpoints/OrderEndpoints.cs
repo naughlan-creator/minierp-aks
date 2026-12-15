@@ -19,12 +19,13 @@ public static class OrderEndpoints
     {
         if (string.IsNullOrWhiteSpace(req.CustomerCode) || req.Lines is null || req.Lines.Count == 0)
             return Results.BadRequest(new { error = "CustomerCode and at least one line are required." });
-        if (req.Lines.Any(l => l.Quantity <= 0))
-            return Results.BadRequest(new { error = "Quantities must be positive." });
+        if (req.Lines.Any(l => string.IsNullOrWhiteSpace(l.Sku) || l.Quantity <= 0))
+            return Results.BadRequest(new { error = "Each line needs a Sku and a positive quantity." });
 
-        var customerRef = string.IsNullOrWhiteSpace(req.CustomerReference) ? null : req.CustomerReference.Trim();
-        if (customerRef is { Length: > 35 })
-            return Results.BadRequest(new { error = "CustomerReference can be at most 35 characters." });
+        var po = req.CustomerPoNumber ?? req.CustomerReference;   // new name wins; old name still accepted
+        var customerPo = string.IsNullOrWhiteSpace(po) ? null : po.Trim();
+        if (customerPo is { Length: > 35 })
+            return Results.BadRequest(new { error = "CustomerPoNumber can be at most 35 characters." });
 
         // Merge duplicate SKUs so each item is allocated once.
         var wanted = req.Lines
@@ -57,7 +58,8 @@ public static class OrderEndpoints
         {
             OrderNumber = $"SO{next:D6}",
             CustomerCode = req.CustomerCode.Trim().ToUpperInvariant(),
-            CustomerReference = customerRef,
+            CustomerReference = customerPo,   // expand: write both until the contract release
+            CustomerPoNumber = customerPo,
             OrderDateUtc = DateTime.UtcNow,
             Status = OrderStatus.Open
         };
@@ -100,7 +102,8 @@ public static class OrderEndpoints
             {
                 o.OrderNumber,
                 o.CustomerCode,
-                o.CustomerReference,
+                CustomerPoNumber = o.CustomerPoNumber ?? o.CustomerReference,
+                CustomerReference = o.CustomerPoNumber ?? o.CustomerReference,   // old field name, for v2-era clients
                 o.OrderDateUtc,
                 o.Status,
                 Lines = o.Lines.OrderBy(l => l.LineNumber).Select(l => new

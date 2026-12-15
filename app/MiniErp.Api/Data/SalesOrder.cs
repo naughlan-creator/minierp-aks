@@ -10,7 +10,11 @@ public class SalesOrder
     public DateTime OrderDateUtc { get; set; }
     public OrderStatus Status { get; set; }
     public List<SalesOrderLine> Lines { get; set; } = [];
-    public string? CustomerReference { get; set; }   // the customer's own PO number (v2); null on older orders
+    // Rename CustomerReference -> CustomerPoNumber by expand/contract.
+    // Expand (v3): both columns exist and both are written, so v2 still works if we roll back.
+    // Contract (v4): CustomerReference is dropped once no release that reads it can come back.
+    public string? CustomerReference { get; set; }
+    public string? CustomerPoNumber { get; set; }   // read with CustomerReference as fallback: rows written by v2 after a rollback only have the old one
 }
 
 public class SalesOrderLine
