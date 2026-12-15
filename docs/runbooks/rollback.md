@@ -27,10 +27,10 @@ Two things that aren't obvious:
 
 1. **Review the migrations in the release.** Every migration must be **expand-only**: the release currently running must still work on the new schema. That means adding nullable columns, tables and indexes that existing data satisfies. Renames, drops, type changes and new constraints go through expand/contract (see "Making schema changes rollback-safe" below).
 2. **Check new constraints against production data, not just dev.** Rehearsal 2's unique index passed on an empty database and failed on a real duplicate.
-3. **Check the image exists for the commit:**
+3. **Check the image exists for the commit.** CI builds an image only for commits that change `app/`, so take the last such commit, not `HEAD` (a docs or chart commit has no image):
 
 ```powershell
-$tag = git rev-parse HEAD
+$tag = git log -1 --format=%H origin/main -- app
 ```
 ```powershell
 az acr repository show-tags --name acrminierp25rw2 --repository minierp --query "[?@=='$tag']" -o tsv
