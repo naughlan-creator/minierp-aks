@@ -496,7 +496,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - **For the API, the limits budget runs out before the requests budget.** Its limit is twice its request, and the limits budget is only 1.25× the requests budget. A scale-up of the API stops on `limits.memory`.
   - The quota caps what a tenant can **reserve**, not where its pods land or how much CPU it uses. Node placement is still the scheduler's job. The tenants pool must still be sized for the sum of all tenants' quotas, which it isn't: two tenants × 8Gi is more than the pool's allocatable memory. That's acceptable while real use is about 3.5Gi per tenant.
   - Changing a tenant's ceiling is a values change (`quota.hard`) in `tenants/values-<tenant>.yaml`. Onboarding gets the quota automatically, because it's part of the chart.
-  - The nightly restore-verify, the largest pod at 2624Mi, hasn't run under the quota yet. The sizing allows for it; the next run confirms it.
+  - Restore-verify, the largest pod at 2624Mi, passed under the quota next to SQL and the API (run by hand on tenant-b, `RESTORE-VERIFY OK`).
 - **Alternatives considered:**
   - **Quota and LimitRange in Terraform or the onboarding script:** kept apart from the workloads they have to fit. A chart change that adds a pod could exceed a quota defined somewhere else, and nobody would see it in review. In the chart, the sizing and the pods change in the same pull request.
   - **A LimitRange only:** every container is bounded, but a tenant can still run any number of them.
@@ -504,6 +504,5 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - **CPU limits plus a `limits.cpu` quota:** hard CPU isolation, but CPU throttling slows SQL and the API under bursts even when the node has spare CPU. The chart's choice is requests only, so spare CPU can be used.
   - **Azure Policy or Gatekeeper requiring resources on every pod:** stronger, because it's cluster-wide and also covers non-chart workloads. It's another component to run; the LimitRange gives the same guarantee within tenant namespaces.
 - **Revisit:**
-  - Check the first restore-verify run under the quota.
   - A pool sized for the sum of quotas, or a quota alert (used/hard over 80%) in the monitoring set, once more tenants are added.
   - A "premium" tier with its own node pool (taints and tolerations) and a larger quota, for tenants who need real noisy-neighbour isolation.

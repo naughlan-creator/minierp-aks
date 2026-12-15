@@ -101,7 +101,7 @@ sql-backup-log-29955705  Succeeded  13:45:00Z  64Mi    (tenant-a and tenant-b)
 sql-backup-log-29955720  Succeeded  14:00:00Z  64Mi    (tenant-a and tenant-b)
 ```
 
-**Still to observe:** the nightly restore-verify (03:00 UTC). It's the largest pod in the namespace, at 2624Mi of requests, and runs next to SQL. The sizing table above leaves room for it, but it hasn't run under the quota yet. Check the next run, or start one with `kubectl create job --from=cronjob/sql-restore-verify`.
+**Restore-verify under the quota:** a run started by hand (`kubectl create job rv-quota-check --from=cronjob/sql-restore-verify` on tenant-b) ran 14:01:43–14:03:12Z next to SQL and the two API pods, and passed: `DBCC CHECKDB … found 0 errors`, `Invariants OK`, `RESTORE-VERIFY OK (total 14s)`. The largest pod in the namespace (2624Mi requested) fits in the quota with the rest of the tenant running.
 
 ## Findings
 
