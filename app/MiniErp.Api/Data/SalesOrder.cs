@@ -10,6 +10,7 @@ public class SalesOrder
     public DateTime OrderDateUtc { get; set; }
     public OrderStatus Status { get; set; }
     public List<SalesOrderLine> Lines { get; set; } = [];
+    public string? CustomerReference { get; set; }   // the customer's own PO number (v2); null on older orders
 }
 
 public class SalesOrderLine

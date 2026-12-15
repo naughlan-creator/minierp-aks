@@ -22,6 +22,10 @@ public static class OrderEndpoints
         if (req.Lines.Any(l => l.Quantity <= 0))
             return Results.BadRequest(new { error = "Quantities must be positive." });
 
+        var customerRef = string.IsNullOrWhiteSpace(req.CustomerReference) ? null : req.CustomerReference.Trim();
+        if (customerRef is { Length: > 35 })
+            return Results.BadRequest(new { error = "CustomerReference can be at most 35 characters." });
+
         // Merge duplicate SKUs so each item is allocated once.
         var wanted = req.Lines
             .GroupBy(l => l.Sku.Trim().ToUpperInvariant())
@@ -53,6 +57,7 @@ public static class OrderEndpoints
         {
             OrderNumber = $"SO{next:D6}",
             CustomerCode = req.CustomerCode.Trim().ToUpperInvariant(),
+            CustomerReference = customerRef,
             OrderDateUtc = DateTime.UtcNow,
             Status = OrderStatus.Open
         };
@@ -95,6 +100,7 @@ public static class OrderEndpoints
             {
                 o.OrderNumber,
                 o.CustomerCode,
+                o.CustomerReference,
                 o.OrderDateUtc,
                 o.Status,
                 Lines = o.Lines.OrderBy(l => l.LineNumber).Select(l => new

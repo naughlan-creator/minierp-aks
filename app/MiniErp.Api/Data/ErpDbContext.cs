@@ -29,6 +29,7 @@ public class ErpDbContext(DbContextOptions<ErpDbContext> options) : DbContext(op
             e.Property(x => x.OrderNumber).HasMaxLength(20);
             e.Property(x => x.CustomerCode).HasMaxLength(20);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.CustomerReference).HasMaxLength(35);
         });
 
         b.Entity<SalesOrderLine>(e =>

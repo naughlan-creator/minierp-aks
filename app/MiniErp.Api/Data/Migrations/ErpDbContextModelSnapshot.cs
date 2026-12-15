@@ -133,6 +133,10 @@ namespace MiniErp.Api.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("CustomerReference")
+                        .HasMaxLength(35)
+                        .HasColumnType("nvarchar(35)");
+
                     b.Property<DateTime>("OrderDateUtc")
                         .HasColumnType("datetime2");
 
