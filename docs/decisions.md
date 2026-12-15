@@ -29,6 +29,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 023 | AKS Backup covers every namespace except the platform ones (exclude list), so onboarding never edits the backup instance | Accepted |
 | 024 | Per-tenant documents storage account and share in Terraform, used through a per-tenant StorageClass | Accepted |
 | 025 | Per-tenant NetworkPolicies in the chart: default deny, SQL reachable only in-namespace, public HTTPS only for the SQL pods | Accepted |
+| 026 | Tenant onboarding as one re-runnable script with two safety stops | Accepted |
 
 ---
 
@@ -363,3 +364,43 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - Private endpoints for the backup and documents storage accounts, then narrow `storage-egress` to the private endpoint subnet.
   - Move the default-deny policy to the platform layer (applied at onboarding, or enforced by Azure Policy / Gatekeeper), so it can't be disabled by a chart value.
   - An ingress rule for the API when an ingress controller is added.
+
+## 026: Tenant onboarding as one re-runnable script with two safety stops
+
+- **Date:** 2026-12-15
+- **Status:** Accepted
+- **Context:** tenant-b was onboarded by hand in about ten steps across Terraform, Key Vault, Azure Storage, Helm and kubectl. Several facts were learned only by doing it:
+  - a secret's role assignment can be created before the secret exists
+  - the backup SAS needs the tenant's blob container, which Terraform creates
+  - the first `migrate` attempt can time out on a brand-new SQL instance (the Job's retries cover it)
+  - memory on the tenants pool, not anything in Terraform or the chart, decides whether a tenant fits
+
+  By hand, a forgotten step fails late and quietly, for example a missing `documents.storageAccount` value puts a tenant's files on the shared class.
+- **Decision:** `scripts/onboard-tenant.ps1 -Tenant <name>` runs the whole onboarding in order:
+  1. Refuse to run unless signed in to the Azure CLI as a user and with no `AZURE_CONFIG_DIR` override, because `az`, `kubectl` (through kubelogin) and Terraform's state backend all use that login.
+  2. Capacity check: free memory per tenants node (allocatable minus running pods' requests) must fit SQL's request on one node and the whole tenant in total. Skipped if the tenant already runs SQL.
+  3. Add the tenant to `infra/tenants.auto.tfvars.json`. The list moved from HCL to JSON so the script edits it with `ConvertFrom-Json`/`ConvertTo-Json`, not text matching.
+  4. Create the SQL password in Key Vault if missing.
+  5. `terraform plan`, then **refuse to apply** if any resource would be deleted or replaced (read from `terraform show -json`), then apply.
+  6. Create the stored access policy and backup SAS if missing; the SAS goes to Key Vault through a temporary file.
+  7. Write `tenants/values-<tenant>.yaml` if missing.
+  8. `helm upgrade --install` with every infrastructure value read from `terraform output -json`; image tag from the reference tenant unless given. No `--wait` (decision 012): `kubectl rollout status` afterwards.
+  9. Check that the documents volume is on the tenant's own account and that its 5 NetworkPolicies exist.
+  10. Take a first full backup and wait for it.
+
+  Every step checks state first, so a failed run is fixed by fixing the cause and running it again. The script works in Windows PowerShell 5.1 and PowerShell 7 and checks every native command's exit code.
+- **Consequences:**
+  - Proven without a third node: a re-run on tenant-b changed nothing (no Terraform changes, no pod restarts, same StatefulSet revision); a run for tenant-c stopped at the capacity check with nothing changed ([evidence](../evidence/aks/onboarding/onboard-tenant-runs.md)).
+  - Both stops happen before damage: the capacity check before any file or Azure change, the plan gate before any apply. Onboarding should only ever add resources, so a destructive plan always means something else is wrong (for example a tenant missing from the list, which would plan to destroy that tenant).
+  - The script needs no terminal state: `alert_email` and `budget_email` live in gitignored `*.secret.auto.tfvars` files, because `-input=false` makes a missing variable a hard error instead of a prompt.
+  - Terraform output values (which include the subscription and tenant IDs) are not printed, so a run's output can go into evidence as it is.
+  - Left out on purpose: loading data and the baseline (the tenant's job, not the platform's), the first documents share backup (the share is empty until the app writes), and rolling back a half-finished run (re-running is the recovery path).
+  - The capacity check is approximate: it counts running pods' container requests, not init containers or Pending pods.
+- **Alternatives considered:**
+  - A CI pipeline (GitHub Actions) for onboarding: auditable and repeatable, but needs the pipeline identity to have Key Vault write, Terraform state access and cluster admin, a much larger standing grant than an operator signing in when needed.
+  - Terraform for the secrets too (`random_password` + `azurerm_key_vault_secret`): one tool, but the password and SAS would sit in Terraform state in plain text (decisions 008, 015).
+  - Offboarding in the same script: left for later, because removing a tenant has to deal with the Retain PVs, the vault's soft delete and the backup lock, and needs a decision on how long to keep a departed tenant's backups.
+- **Revisit:**
+  - A matching `scripts/offboard-tenant.ps1`.
+  - A third tenants node, or a bigger VM size, before the next tenant; the capacity check will say when.
+  - Make the API's zone spread a hard rule (`DoNotSchedule`), or rebalance after a cluster start, so capacity and availability don't depend on where pods landed.

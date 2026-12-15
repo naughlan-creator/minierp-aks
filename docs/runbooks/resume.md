@@ -125,6 +125,19 @@ terraform -chdir=infra import azurerm_backup_policy_file_share.daily "/subscript
 
 The cluster takes 5–10 minutes; the AKS Backup extension adds 5–10 more.
 
+Both email addresses come from gitignored files that must exist in `infra/` (they're never committed, so on a new machine create them again). Each holds one line:
+
+| File | Line |
+|---|---|
+| `infra/alerts.secret.auto.tfvars` | `alert_email = "<address>"` |
+| `infra/budget.secret.auto.tfvars` | `budget_email = "<address>"` |
+
+```powershell
+Test-Path infra/alerts.secret.auto.tfvars, infra/budget.secret.auto.tfvars
+```
+
+Expect `True` twice. A missing file makes `terraform plan` prompt for the address (or fail, in a script).
+
 ```powershell
 terraform -chdir=infra plan -out tfplan
 ```
@@ -136,7 +149,7 @@ Possible problems on this first apply:
 
 | Error | Cause | Action |
 |---|---|---|
-| Role assignment fails on `.../secrets/tenant-a-...` | The secret doesn't exist yet | Do step 4, then apply again |
+| Role assignment fails on `.../secrets/<tenant>-...` | The Key Vault was created in this same apply. (On an existing vault, a secret-scoped assignment succeeds even before the secret exists; onboarding tenant-b showed this.) | Do step 4, then apply again |
 | AKS Backup policy rejected (start time) | The start date in `backup_repeating_time_intervals` is in the past | Set it to tomorrow's date in `infra/aks-backup.tf`, then apply again |
 | `AvailabilityZoneNotSupported` / `InsufficientVCPUQuota` | Region capacity or quota changed | See breakage-log Issues 5 and 7 |
 
@@ -324,12 +337,22 @@ Expect share `documents` on the tenant-a documents account, `IRPending` until it
 az backup protection backup-now --vault-name rsv-minierp-dev -g rg-minierp-dev --backup-management-type AzureStorage --workload-type AzureFileShare --container-name $($docs.storage_account) --item-name documents --retain-until <dd-mm-yyyy, 14 days ahead>
 ```
 
-Ready: tenant-a running, all three backup layers in place, and a fresh baseline for the next task.
+### 10. The other tenants
+
+Terraform already created the Azure resources for every tenant in `infra/tenants.auto.tfvars.json` (step 2). Finish each tenant other than tenant-a with the onboarding script (decision 026), which creates its secrets, values file and release, checks it, and takes its first full backup:
+
+```powershell
+.\scripts\onboard-tenant.ps1 -Tenant tenant-b
+```
+
+Then load its data and take its baseline as in step 8, with its own port-forward (for example `kubectl port-forward svc/api 8081:80 -n tenant-b`, `seed.ps1 -Api http://localhost:8081 -Seed 7`).
+
+Ready: all tenants running, all three backup layers in place, and a fresh baseline per tenant for the next task.
 
 ---
 
 ## Known follow-ups
 
 - `scripts/deploy-tenant.ps1` should read all Terraform outputs itself and use `helm upgrade` without `--install` for routine deploys, so a missing release fails loudly instead of installing an empty tenant (breakage-log Issue 11).
-- `scripts/onboard-tenant.ps1` should cover Option 2 steps 4, 7, 8 and 9 for any tenant.
+- `scripts/onboard-tenant.ps1` exists (decision 026) and is used for the other tenants in step 10. It could replace steps 4 and 7 for tenant-a too, but hasn't been run on a freshly rebuilt cluster yet; try it on the next Option 2 rebuild.
 - A long-lived Terraform stack (Key Vault, ACR, backup storage, data RG, both vaults) would make Option 2 almost as short as Option 1 (decision 019).
