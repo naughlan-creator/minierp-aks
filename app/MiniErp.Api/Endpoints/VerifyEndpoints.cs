@@ -90,6 +90,7 @@ public static class VerifyEndpoints
             ? Directory.EnumerateFiles(tenantRoot, "*", SearchOption.AllDirectories)
                 .Select(f => Path.GetRelativePath(tenantRoot, f).Replace('\\', '/'))
                 .Where(p => !p.StartsWith(".health/", StringComparison.Ordinal))
+                .Where(p => !expected.ContainsKey(p))   // only files the database doesn't reference
                 .OrderBy(p => p, StringComparer.Ordinal)
                 .ToList()
             : [];
