@@ -1,0 +1,13 @@
+# Key Vault access as each tenant's workload identity, 2026-12-14T19:59:28Z
+# Token: kubectl create token minierp -n <tenant> --audience api://AzureADTokenExchange, exchanged via az login --federated-token
+# Printed: attributes.enabled only (never the secret value), or the error code
+identity of tenant-a:
+  tenant-a-mssql-sa-password   READ (enabled=true)
+  tenant-a-backup-sas          READ (enabled=true)
+  tenant-b-mssql-sa-password   DENIED (Forbidden)
+  tenant-b-backup-sas          DENIED (Forbidden)
+identity of tenant-b:
+  tenant-a-mssql-sa-password   DENIED (Forbidden)
+  tenant-a-backup-sas          DENIED (Forbidden)
+  tenant-b-mssql-sa-password   READ (enabled=true)
+  tenant-b-backup-sas          READ (enabled=true)

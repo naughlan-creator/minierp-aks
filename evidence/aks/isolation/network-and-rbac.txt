@@ -1,0 +1,18 @@
+# Run 2026-12-14T19:56:28Z
+tenant-a      probe  -> sql.tenant-a.svc.cluster.local:1433  OPEN
+tenant-a      probe  -> sql.tenant-b.svc.cluster.local:1433  DROPPED
+tenant-a      probe  -> api.tenant-b.svc.cluster.local:80  DROPPED
+tenant-a      probe  -> 169.254.169.254:80  DROPPED
+tenant-a      probe  -> stminierpbk25rw2.blob.core.windows.net:443  DROPPED
+tenant-a      sql-0  -> stminierpbk25rw2.blob.core.windows.net:443  OPEN
+tenant-a      sql-0  -> sql.tenant-b.svc.cluster.local:1433  DROPPED
+tenant-a      sql-0  -> 169.254.169.254:80  DROPPED
+tenant-a      sql-0  -> stdocb25rw2.file.core.windows.net:445  DROPPED
+netpol-probe  probe  -> 169.254.169.254:80  OPEN
+netpol-probe  probe  -> sql.tenant-b.svc.cluster.local:1433  DROPPED
+netpol-probe  probe  -> api.tenant-b.svc.cluster.local:80  DROPPED
+netpol-probe  probe  -> sql.tenant-a.svc.cluster.local:1433  DROPPED
+
+# kubectl auth can-i get secrets (as system:serviceaccount:tenant-a:minierp)
+tenant-b: no - Azure does not have opinion for this user.
+tenant-a: no - Azure does not have opinion for this user.

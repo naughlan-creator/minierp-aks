@@ -1,0 +1,110 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $sqlClients := list "api" "migrate" "period-end" "sql-backup" "sql-restore-verify" }}
+# 1. Deny all traffic in and out of every pod in this tenant's namespace. The policies below open
+#    only what the app needs, and nothing ever opens traffic to or from another tenant.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# 2. DNS for every pod: the app resolves "sql", SQL resolves the storage account's hostname.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+# 3. SQL accepts connections only from this tenant's own app components, on 1433.
+#    A podSelector with no namespaceSelector means "pods in this namespace".
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sql-ingress
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: sql
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: {{ toJson $sqlClients }}
+      ports:
+        - protocol: TCP
+          port: 1433
+---
+# 4. Those components may connect out to this tenant's SQL, and nowhere else inside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sql-clients-egress
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: {{ toJson $sqlClients }}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: sql
+      ports:
+        - protocol: TCP
+          port: 1433
+---
+# 5. HTTPS to Azure Storage, for the two pods that run SQL Server: sql (BACKUP TO URL) and the
+#    restore-verify pod's scratch instance (RESTORE FROM URL).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: storage-egress
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: ["sql", "sql-restore-verify"]
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.publicEgressExcept | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

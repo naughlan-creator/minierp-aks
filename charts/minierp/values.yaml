@@ -59,3 +59,14 @@ backup:
 
 tenantPool:
   name: tenants   # AKS node pool for SQL and the API (tainted workload=<name>:NoSchedule); "" to run anywhere
+
+networkPolicy:
+  enabled: true
+  # Egress to Azure Storage (BACKUP TO URL, RESTORE FROM URL) on 443. NetworkPolicy can't match a
+  # hostname, so this allows any public address and keeps private ranges blocked: other pods, nodes,
+  # and the instance metadata endpoint (169.254.169.254), which would hand out the node's identity.
+  publicEgressExcept:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
