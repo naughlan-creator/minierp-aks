@@ -28,6 +28,7 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
 | 022 | Monitoring: Container Insights + log search alerts, not managed Prometheus/Grafana; alert on outcomes where possible | Accepted (dashboard and backup-alert routing added) |
 | 023 | AKS Backup covers every namespace except the platform ones (exclude list), so onboarding never edits the backup instance | Accepted |
 | 024 | Per-tenant documents storage account and share in Terraform, used through a per-tenant StorageClass | Accepted |
+| 025 | Per-tenant NetworkPolicies in the chart: default deny, SQL reachable only in-namespace, public HTTPS only for the SQL pods | Accepted |
 
 ---
 
@@ -328,3 +329,37 @@ Lightweight architecture decision records (ADRs). Each entry says what was chose
   - Mount with a managed identity instead of the account key (the driver supports SMB OAuth mounts), then turn off shared key access on each account.
   - A private endpoint per account, with public network access disabled.
   - Move StorageClass creation into the onboarding script if tenant deploys ever become self-service.
+
+## 025: Per-tenant NetworkPolicies in the chart: default deny, SQL reachable only in-namespace, public HTTPS only for the SQL pods
+
+- **Date:** 2026-12-14
+- **Status:** Accepted
+- **Context:** With two tenants on the same nodes, any pod could reach any other pod: a tenant-a pod could open `sql.tenant-b:1433` and try the `sa` login, and every pod could reach the instance metadata endpoint (`169.254.169.254`), which hands out tokens for the node's managed identity. The cluster's network policy engine is Cilium, which enforces standard Kubernetes NetworkPolicy. Mapping the chart's traffic showed fewer paths than expected:
+  - the app components (`api`, `migrate`, `period-end`, `sql-backup`, `sql-restore-verify`) only need their own tenant's SQL on 1433, plus DNS
+  - Azure Storage is reached by **SQL Server itself** (`BACKUP TO URL` in `sql-0`, `RESTORE FROM URL` in the restore-verify pod's scratch SQL), not by the backup Job pods, which only run `sqlcmd`
+  - nothing in the cluster calls the API (it's reached with `kubectl port-forward`)
+  - the documents SMB mount, the Key Vault secret mount and AKS Backup snapshots are done by node-level drivers, not from inside the pods
+- **Decision:** Five NetworkPolicies per tenant namespace, rendered by the chart (`templates/networkpolicies.yaml`, on by default with `networkPolicy.enabled`):
+  1. `default-deny`: every pod, ingress and egress.
+  2. `allow-dns`: egress to CoreDNS in `kube-system` on port 53.
+  3. `sql-ingress`: SQL accepts 1433 only from the five app components in its own namespace.
+  4. `sql-clients-egress`: those components may connect only to their own SQL on 1433.
+  5. `storage-egress`: `sql` and `sql-restore-verify` may reach port 443 on any address except the private ranges and `169.254.0.0/16` (`networkPolicy.publicEgressExcept`).
+
+  No policy names another namespace. The SQL rule is enforced at both ends (ingress on SQL, egress on its clients), so one tenant's policies being wrong or missing doesn't open another tenant's database. Rolled out to tenant-b first, then tenant-a, with functional checks after each (probes, `verify` against the baseline, a log backup, a restore-verify).
+- **Consequences:**
+  - The isolation proof passed at all three layers: 13 network tests, including controls and tests from a namespace with no policies; Key Vault access per identity in both directions; and RBAC ([evidence](../evidence/aks/isolation/isolation-proof.md)).
+  - kubelet probes and `kubectl port-forward` still work under default deny, with no rules for them: probes come from the node, which Cilium allows, and port-forward enters through the pod's loopback interface.
+  - Tenant pods can no longer reach the metadata endpoint, which closes a route from a compromised pod to the node's identity. Workload identity doesn't need it (federated tokens are exchanged with Entra ID instead).
+  - The API has no outbound internet at all.
+  - **The storage rule is broad:** any public IP on 443, because NetworkPolicy matches IP addresses and Azure Storage's are public and shared. A compromised SQL pod could still send data to any HTTPS endpoint.
+  - Every new traffic need is now a chart change: for example, an ingress controller in front of the API needs an ingress rule, and a new component needs adding to the SQL clients list. A missing rule shows up as a timeout, not a clear error. `cilium-dbg monitor --type drop` shows what was dropped.
+- **Alternatives considered:**
+  - CiliumNetworkPolicy with FQDN rules (`*.blob.core.windows.net`): the precise fix for the broad storage rule, but on AKS it needs Advanced Container Networking Services, a paid add-on.
+  - Private endpoints for the storage accounts, plus egress only to the private endpoint subnet: precise and free of FQDN matching, but adds a private DNS zone and endpoints per account.
+  - Policies applied by the platform (onboarding script or a policy engine) instead of the chart: stronger, because a tenant's release couldn't remove its own policies, but with one operator deploying every tenant the chart is enough for now.
+  - Namespace-level isolation only (one rule allowing all traffic within the namespace): simpler, but would let the API reach the internet and every pod reach storage.
+- **Revisit:**
+  - Private endpoints for the backup and documents storage accounts, then narrow `storage-egress` to the private endpoint subnet.
+  - Move the default-deny policy to the platform layer (applied at onboarding, or enforced by Azure Policy / Gatekeeper), so it can't be disabled by a chart value.
+  - An ingress rule for the API when an ingress controller is added.

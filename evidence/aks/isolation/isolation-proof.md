@@ -75,6 +75,21 @@ Raw output: [key-vault.txt](key-vault.txt) (run 2026-12-14T19:59:28Z).
 
 Both tenants share one Key Vault; the boundary is the role assignment scope (`Key Vault Secrets User` on each individual secret), not separate vaults.
 
+### Terraform state
+
+Observed by chance on 2026-12-15 04:39 UTC, in a terminal still signed in as tenant-a's workload identity: `terraform -chdir=infra output` failed because the backend reads the state blob with the current Azure CLI login.
+
+```
+Error: Failed to load state: executing request: unexpected status 403 (403 This request is not authorized
+to perform this operation using this permission.) with AuthorizationPermissionMismatch
+```
+
+| Identity | Terraform state (blob in the state storage account) |
+|---|---|
+| tenant-a | **Denied** (`AuthorizationPermissionMismatch`) |
+
+The state holds every tenant's resource IDs and outputs, so a tenant identity being unable to read it closes another cross-tenant path. tenant-a's identity only has `Key Vault Secrets User` on its own two secrets, so the same applies to tenant-b's identity by construction; it wasn't run separately.
+
 ## Kubernetes API
 
 ```
@@ -88,7 +103,7 @@ The tenant ServiceAccount can't read Secrets even in its own namespace. Secrets 
 
 1. **Port-forward and probes are unaffected by default deny.** `kubectl port-forward` enters through the pod's loopback interface, and kubelet probes come from the node, which Cilium allows. No extra rules were needed for either.
 2. **Storage egress is "any public IP on 443", not "the storage account".** NetworkPolicy matches IP addresses, and Azure Storage endpoints are public and shared. A compromised SQL pod could send data to any HTTPS endpoint. Narrowing it needs Cilium FQDN policies (a paid AKS add-on) or private endpoints with a private-range rule.
-3. **Test-method pitfall:** `kubectl` signs in through `kubelogin` using the Azure CLI login. Switching `AZURE_CONFIG_DIR` before running `kubectl create token` breaks the token request (it only worked for the first tenant because kubelogin had a cached token). Create the token first, then switch.
+3. **Test-method pitfall:** `kubectl` (through `kubelogin`) and Terraform's state backend both use the current Azure CLI login. While `AZURE_CONFIG_DIR` points at a tenant identity's session, `kubectl create token` fails (it only worked for the first tenant because kubelogin had a cached token) and `terraform output` gets a 403. Read every value you need (`terraform output`, `kubectl create token`) first, then switch, and run `az logout` and remove `AZURE_CONFIG_DIR` straight after the test.
 4. **What this proof doesn't cover:** tenants share nodes (no kernel or noisy-neighbour isolation), one Key Vault, one AKS Backup policy and one Recovery Services vault. Node-level traffic (the SMB mount of each tenant's share, made by the node with that tenant's key) is outside NetworkPolicy's reach by design.
 
 ## Commands
