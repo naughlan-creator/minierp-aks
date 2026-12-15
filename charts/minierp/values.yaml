@@ -56,6 +56,33 @@ backup:
   logSchedule: "*/15 * * * *"
   restoreVerifySchedule: "0 3 * * *"
   timeZone: Etc/UTC
+  resources:                  # sqlcmd-only Jobs: backups and the pre-upgrade hook
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Per-tenant ceilings (decision 028). Sized for everything this chart runs at once:
+# SQL, an API rollout surge, restore-verify's scratch SQL and every Job (about 7Gi requested).
+quota:
+  enabled: true
+  hard:
+    requests.cpu: "2"
+    requests.memory: 8Gi
+    limits.memory: 10Gi
+    pods: "20"                    # running pods only; completed Job pods don't count
+    persistentvolumeclaims: "4"   # SQL data + documents today
+    requests.storage: 64Gi
+    services.loadbalancers: "0"   # no tenant gets a public IP by accident
+    services.nodeports: "0"
+  containerDefaults:              # for a container that declares nothing (debug pods, future templates)
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  containerMaxMemory: 3Gi         # the largest single container: SQL
 
 tenantPool:
   name: tenants   # AKS node pool for SQL and the API (tainted workload=<name>:NoSchedule); "" to run anywhere

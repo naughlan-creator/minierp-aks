@@ -32,6 +32,8 @@ spec:
                 {{- include "minierp.appEnv" . | nindent 16 }}
               securityContext:
                 {{- include "minierp.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.api.resources | nindent 16 }}
               volumeMounts:
                 - name: documents
                   mountPath: /data/documents

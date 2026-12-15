@@ -1,0 +1,30 @@
+{{- if .Values.quota.enabled }}
+# Per-tenant ceilings (decision 028). The quota caps what the whole namespace can request, so one
+# tenant can't take the shared tenants pool from the others. The LimitRange gives defaults to any
+# container that declares nothing and caps a single container, so nothing in the namespace is unbounded.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenant-defaults
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        {{- toYaml .Values.quota.containerDefaults.requests | nindent 8 }}
+      default:
+        {{- toYaml .Values.quota.containerDefaults.limits | nindent 8 }}
+      max:
+        memory: {{ .Values.quota.containerMaxMemory }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenant-quota
+  labels:
+    {{- include "minierp.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.quota.hard | nindent 4 }}
+{{- end }}

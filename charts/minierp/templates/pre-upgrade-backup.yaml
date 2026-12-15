@@ -65,6 +65,8 @@ spec:
                   key: BACKUP_SAS
           securityContext:
             {{- include "minierp.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.backup.resources | nindent 12 }}
           volumeMounts:
             - name: scripts
               mountPath: /scripts
