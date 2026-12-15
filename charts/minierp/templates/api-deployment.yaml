@@ -25,10 +25,13 @@ spec:
     spec:
       serviceAccountName: minierp
       terminationGracePeriodSeconds: 30
-      topologySpreadConstraints:      # put the replicas in different zones when possible
+      topologySpreadConstraints:      # one replica per zone, never two in the same zone
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
+          minDomains: 2               # count 2 zones even while only one has a node (cluster start)
+          matchLabelKeys:             # count only pods of the same rollout; old pods being replaced don't skew it
+            - pod-template-hash
           labelSelector:
             matchLabels:
               {{- include "minierp.selectorLabels" . | nindent 14 }}
